@@ -8,3 +8,22 @@ dist/
 .env
 .env.*
 !.env.example
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Python virtual environments
+.venv/
+__pycache__/
+*.pyc
+
+# Frontend dependencies and builds
+node_modules/
+dist/
+
+# Editor backups
+*.bak
+ Local database files
+*.sqlite
+*.sqlite3
