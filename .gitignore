@@ -218,3 +218,16 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# NutriSolve deployment hygiene
+.env.*
+!.env.example
+node_modules/
+.vite/
+*.bak
+*.sqlite
+*.sqlite3
+*.db
+run/
+.vs/
+.vscode/
