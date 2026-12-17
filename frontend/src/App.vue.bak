@@ -1,0 +1,391 @@
+<script setup>
+import { ref, onMounted } from 'vue'
+
+const mode = ref('login')
+const fullName = ref('')
+const email = ref('')
+const password = ref('')
+
+const loading = ref(false)
+const error = ref('')
+const message = ref('')
+const user = ref(null)
+const accessToken = ref('')
+const backendStatus = ref('Checking backend...')
+
+onMounted(async () => {
+  try {
+    const response = await fetch('/api/health')
+    backendStatus.value = response.ok
+      ? 'Backend connected'
+      : 'Backend unavailable'
+  } catch {
+    backendStatus.value = 'Backend unavailable'
+  }
+})
+
+function switchMode() {
+  mode.value = mode.value === 'login' ? 'register' : 'login'
+  error.value = ''
+  message.value = ''
+  password.value = ''
+}
+
+async function submitForm() {
+  error.value = ''
+  message.value = ''
+  loading.value = true
+
+  try {
+    const isRegistering = mode.value === 'register'
+
+    const endpoint = isRegistering
+      ? '/api/auth/register'
+      : '/api/auth/login'
+
+    const payload = {
+      email: email.value.trim(),
+      password: password.value
+    }
+
+    if (isRegistering) {
+      payload.full_name = fullName.value.trim()
+    }
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(payload)
+    })
+
+    const data = await response.json()
+
+    if (!response.ok) {
+      if (response.status === 409) {
+        throw new Error('This email is already registered.')
+      }
+
+      if (response.status === 401) {
+        throw new Error('Invalid email or password.')
+      }
+
+      if (response.status === 422) {
+        throw new Error(
+          'Please check your information. Passwords must contain at least 12 characters.'
+        )
+      }
+
+      throw new Error(
+        typeof data.detail === 'string'
+          ? data.detail
+          : 'Something went wrong. Please try again.'
+      )
+    }
+
+    if (isRegistering) {
+      message.value = 'Account created successfully. Please sign in.'
+      mode.value = 'login'
+      password.value = ''
+      return
+    }
+
+    if (!data.access_token) {
+      throw new Error('No authentication token received.')
+    }
+
+    // Prototype: keep the token in memory, not localStorage.
+    accessToken.value = data.access_token
+    password.value = ''
+
+    const profileResponse = await fetch('/api/auth/me', {
+      headers: {
+        Authorization: `Bearer ${accessToken.value}`
+      }
+    })
+
+    if (!profileResponse.ok) {
+      accessToken.value = ''
+      throw new Error('Could not verify your account.')
+    }
+
+    user.value = await profileResponse.json()
+    message.value = 'Login successful!'
+
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    loading.value = false
+  }
+}
+
+function logout() {
+  accessToken.value = ''
+  user.value = null
+  password.value = ''
+  message.value = ''
+  error.value = ''
+}
+</script>
+
+<template>
+  <div class="page">
+    <div class="card">
+
+      <div class="logo">
+        <h1>NutriSolve</h1>
+        <p>AI-Based Personalized Meal Planning System</p>
+      </div>
+
+      <template v-if="!user">
+
+        <h2>
+          {{ mode === 'login' ? 'Welcome Back' : 'Create Account' }}
+        </h2>
+
+        <p class="subtitle">
+          {{
+            mode === 'login'
+              ? 'Sign in to continue'
+              : 'Create your NutriSolve patient account'
+          }}
+        </p>
+
+        <form @submit.prevent="submitForm">
+
+          <div v-if="mode === 'register'" class="field">
+            <label for="full-name">Full Name</label>
+            <input
+              id="full-name"
+              v-model="fullName"
+              type="text"
+              placeholder="Enter your full name"
+              autocomplete="name"
+              required
+            />
+          </div>
+
+          <div class="field">
+            <label for="email">Email Address</label>
+            <input
+              id="email"
+              v-model="email"
+              type="email"
+              placeholder="Enter your email"
+              autocomplete="email"
+              required
+            />
+          </div>
+
+          <div class="field">
+            <label for="password">Password</label>
+            <input
+              id="password"
+              v-model="password"
+              type="password"
+              placeholder="Enter your password"
+              :autocomplete="
+                mode === 'register'
+                  ? 'new-password'
+                  : 'current-password'
+              "
+              :minlength="mode === 'register' ? 12 : undefined"
+              required
+            />
+          </div>
+
+          <p v-if="error" class="error" role="alert">
+            {{ error }}
+          </p>
+
+          <p v-if="message" class="success" role="status">
+            {{ message }}
+          </p>
+
+          <button type="submit" :disabled="loading">
+            {{
+              loading
+                ? 'Please wait...'
+                : mode === 'login'
+                  ? 'Sign In'
+                  : 'Create Account'
+            }}
+          </button>
+
+        </form>
+
+        <p class="switch">
+          {{
+            mode === 'login'
+              ? "Don't have an account?"
+              : 'Already have an account?'
+          }}
+
+          <button
+            type="button"
+            class="link"
+            @click="switchMode"
+          >
+            {{ mode === 'login' ? 'Register' : 'Sign In' }}
+          </button>
+        </p>
+
+      </template>
+
+      <template v-else>
+
+        <h2>Welcome, {{ user.full_name }}</h2>
+
+        <p class="success">You are successfully logged in.</p>
+
+        <div class="profile">
+          <p><strong>Email:</strong> {{ user.email }}</p>
+          <p><strong>Role:</strong> {{ user.role }}</p>
+        </div>
+
+        <button type="button" @click="logout">
+          Log Out
+        </button>
+
+      </template>
+
+      <div class="status">
+        {{ backendStatus }}
+      </div>
+
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #edf6f0;
+  font-family: Arial, sans-serif;
+  padding: 20px;
+  box-sizing: border-box;
+}
+
+.card {
+  width: 100%;
+  max-width: 420px;
+  padding: 35px;
+  background: #ffffff;
+  border-radius: 16px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
+  box-sizing: border-box;
+}
+
+.logo {
+  text-align: center;
+  margin-bottom: 30px;
+}
+
+.logo h1 {
+  color: #146c43;
+  font-size: 34px;
+  margin-bottom: 8px;
+}
+
+.logo p {
+  color: #666;
+  font-size: 14px;
+}
+
+h2 {
+  color: #243b30;
+  margin-bottom: 8px;
+}
+
+.subtitle {
+  color: #777;
+  margin-bottom: 25px;
+}
+
+.field {
+  margin-bottom: 18px;
+}
+
+label {
+  display: block;
+  margin-bottom: 7px;
+  font-weight: 600;
+  color: #333;
+}
+
+input {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  font-size: 14px;
+  box-sizing: border-box;
+}
+
+input:focus {
+  border-color: #146c43;
+  outline: 2px solid #cce7d7;
+}
+
+button[type="submit"],
+.profile + button {
+  width: 100%;
+  padding: 13px;
+  background: #146c43;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 15px;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.switch {
+  text-align: center;
+  margin-top: 22px;
+  font-size: 14px;
+}
+
+.link {
+  border: none;
+  background: none;
+  color: #146c43;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.error {
+  color: #c62828;
+  font-size: 14px;
+}
+
+.success {
+  color: #146c43;
+  font-size: 14px;
+}
+
+.profile {
+  background: #edf6f0;
+  padding: 15px;
+  border-radius: 8px;
+  margin: 20px 0;
+}
+
+.status {
+  margin-top: 25px;
+  text-align: center;
+  font-size: 12px;
+  color: #666;
+}
+</style>
+
+
+

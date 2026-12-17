@@ -1,0 +1,180 @@
+<script setup>
+import { ref, onMounted, computed } from 'vue'
+// NutriSolve Sprint 1 — PB-033
+// Role-based dashboard navigation
+
+const mode = ref('login')
+const fullName = ref('')
+const email = ref('')
+const password = ref('')
+
+const loading = ref(false)
+const error = ref('')
+const message = ref('')
+const user = ref(null)
+const accessToken = ref('')
+const backendStatus = ref('Checking backend...')
+
+const activeSection = ref('overview')
+
+const navigationItems = computed(() => {
+  const role = user.value?.role
+
+  if (role === 'dietitian') {
+    return [
+      { id: 'overview', label: 'Dashboard' },
+      { id: 'patients', label: 'Patient Management' },
+      { id: 'nutrition', label: 'Nutrition Calculator' },
+      { id: 'plans', label: 'Meal Plan Reviews' }
+    ]
+  }
+
+  if (role === 'admin') {
+    return [
+      { id: 'overview', label: 'Dashboard' },
+      { id: 'users', label: 'User Management' },
+      { id: 'recipes', label: 'Recipe Management' }
+    ]
+  }
+
+  return [
+    { id: 'overview', label: 'Dashboard' },
+    { id: 'profile', label: 'My Profile' },
+    { id: 'myplans', label: 'My Meal Plans' }
+  ]
+})
+
+const sectionDescriptions = {
+  patients: 'Patient management will be implemented in PB-005.',
+  nutrition: 'Nutrition calculations will be implemented in PB-017 and PB-018.',
+  plans: 'Dietitian meal plan reviews will be implemented in a later sprint.',
+  users: 'Administrator user management is planned for a later sprint.',
+  recipes: 'Recipe management is planned for a later sprint.',
+  myplans: 'Approved meal plans will appear here after implementation.'
+}
+
+onMounted(async () => {
+  try {
+    const response = await fetch('/api/health')
+    backendStatus.value = response.ok
+      ? 'Backend connected'
+      : 'Backend unavailable'
+  } catch {
+    backendStatus.value = 'Backend unavailable'
+  }
+})
+
+function switchMode() {
+  mode.value = mode.value === 'login' ? 'register' : 'login'
+  error.value = ''
+  message.value = ''
+  password.value = ''
+}
+
+async function submitForm() {
+  error.value = ''
+  message.value = ''
+  loading.value = true
+
+  try {
+    const isRegistering = mode.value === 'register'
+
+    const endpoint = isRegistering
+      ? '/api/auth/register'
+      : '/api/auth/login'
+
+    const payload = {
+      email: email.value.trim(),
+      password: password.value
+    }
+
+    if (isRegistering) {
+      payload.full_name = fullName.value.trim()
+    }
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+        padding: 18px;
+  background: #edf6f0;
+  border-radius: 12px;
+}
+
+.sidebar h3 {
+  margin: 0 0 16px;
+  color: #146c43;
+}
+
+.nav-item {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 12px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  color: #243b30;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.nav-item:hover {
+  background: #d6e8dc;
+}
+
+.nav-item.active {
+  background: #146c43;
+  color: #ffffff;
+}
+
+.dashboard-content {
+  min-width: 0;
+}
+
+.dashboard-content h2 {
+  margin-top: 0;
+}
+
+.info-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 22px;
+}
+
+.info-card {
+  padding: 20px;
+  background: #f1f8f4;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+.info-card h3 {
+  margin-top: 0;
+  color: #146c43;
+}
+
+.info-card p {
+  line-height: 1.6;
+}
+
+@media (max-width: 700px) {
+  .card.dashboard-card {
+    padding: 22px;
+  }
+
+  .dashboard-layout,
+  .info-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dashboard-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .logout-button {
+    width: 100%;
+  }
+}
+</style>
