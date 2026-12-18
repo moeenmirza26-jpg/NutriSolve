@@ -1,0 +1,130 @@
+"""NutriSolve Sprint 1 patient profile API (synthetic data only).
+
+Patient self-service profile CRUD and assigned-dietitian read access.
+No patient directory or appointment mechanism is exposed to untrusted users.
+A production health-data system needs clinical privacy/security review.
+"""
+from datetime import date
+from decimal import Decimal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from psycopg.rows import dict_row
+
+from auth import current_user, require_roles
+from database import connect
+
+router = APIRouter(prefix='/patients', tags=['Patient Profiles'])
+
+class ProfilePayload(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    date_of_birth: date | None = None
+    height_cm: Decimal | None = Field(default=None, ge=50, le=250, max_digits=5, decimal_places=1)
+    weight_kg: Decimal | None = Field(default=None, ge=10, le=400, max_digits=5, decimal_places=1)
+    activity_level: str | None = None
+    dietary_goal: str | None = None
+    allergies: str = Field(default='', max_length=2000)
+    medical_conditions: str = Field(default='', max_length=2000)
+
+    @field_validator('date_of_birth')
+    @classmethod
+    def validate_birth_date(cls, value: date | None):
+        if value is not None and (value > date.today() or value.year < 1900):
+            raise ValueError('Enter a valid date of birth')
+        return value
+
+    @field_validator('activity_level')
+    @classmethod
+    def validate_activity(cls, value):
+        choices = {'sedentary', 'light', 'moderate', 'active', 'very_active'}
+        if value is not None and value not in choices:
+            raise ValueError(f'Activity level must be one of: {", ".join(sorted(choices))}')
+        return value
+
+    @field_validator('dietary_goal')
+    @classmethod
+    def validate_goal(cls, value):
+        choices = {'maintenance', 'weight_loss', 'weight_gain', 'general_health'}
+        if value is not None and value not in choices:
+            raise ValueError(f'Dietary goal must be one of: {", ".join(sorted(choices))}')
+        return value
+
+
+class ProfileOut(ProfilePayload):
+    user_id: UUID
+
+
+_FIELDS = ('date_of_birth', 'height_cm', 'weight_kg', 'activity_level',
+           'dietary_goal', 'allergies', 'medical_conditions')
+
+
+def _load_profile(user_id: UUID):
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute('''SELECT user_id, date_of_birth, height_cm, weight_kg,
+                                  activity_level, dietary_goal, allergies, medical_conditions
+                           FROM patient_profiles WHERE user_id=%s''', (user_id,))
+            return cur.fetchone()
+
+
+@router.get('/me', response_model=ProfileOut)
+def get_my_profile(user: dict = Depends(require_roles('patient'))):
+    row = _load_profile(user['id'])
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient profile not created')
+    return row
+
+
+@router.put('/me', response_model=ProfileOut)
+def upsert_my_profile(payload: ProfilePayload, user: dict = Depends(require_roles('patient'))):
+    values = payload.model_dump()
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute('''INSERT INTO patient_profiles
+                (user_id, date_of_birth, height_cm, weight_kg, activity_level,
+                 dietary_goal, allergies, medical_conditions)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                ON CONFLICT (user_id) DO UPDATE SET
+                 date_of_birth=EXCLUDED.date_of_birth,
+                 height_cm=EXCLUDED.height_cm,
+                 weight_kg=EXCLUDED.weight_kg,
+                 activity_level=EXCLUDED.activity_level,
+                 dietary_goal=EXCLUDED.dietary_goal,
+                 allergies=EXCLUDED.allergies,
+                 medical_conditions=EXCLUDED.medical_conditions,
+                 updated_at=NOW()
+                RETURNING user_id, date_of_birth, height_cm, weight_kg,
+                          activity_level, dietary_goal, allergies, medical_conditions''',
+                (user['id'], *(values[field] for field in _FIELDS)))
+            return cur.fetchone()
+
+
+@router.get('/assigned', response_model=list[ProfileOut])
+def list_assigned_patient_profiles(user: dict = Depends(require_roles('dietitian'))):
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute('''SELECT p.user_id, p.date_of_birth, p.height_cm, p.weight_kg,
+                                  p.activity_level, p.dietary_goal, p.allergies, p.medical_conditions
+                           FROM patient_profiles p
+                           JOIN dietitian_patient_assignments a ON a.patient_id=p.user_id
+                           JOIN auth_users d ON d.id=a.dietitian_id AND d.role='dietitian' AND d.is_active
+                           WHERE a.dietitian_id=%s
+                           ORDER BY p.updated_at DESC''', (user['id'],))
+            return cur.fetchall()
+
+
+@router.get('/assigned/{patient_id}', response_model=ProfileOut)
+def get_assigned_patient_profile(patient_id: UUID, user: dict = Depends(require_roles('dietitian'))):
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute('''SELECT p.user_id, p.date_of_birth, p.height_cm, p.weight_kg,
+                                  p.activity_level, p.dietary_goal, p.allergies, p.medical_conditions
+                           FROM patient_profiles p
+                           JOIN dietitian_patient_assignments a ON a.patient_id=p.user_id
+                           WHERE a.dietitian_id=%s AND p.user_id=%s''',
+                        (user['id'], patient_id))
+            row = cur.fetchone()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient profile not found')
+    return row

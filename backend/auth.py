@@ -1,0 +1,176 @@
+"""NutriSolve Sprint 1: minimal account registration/login and role checks.
+
+Local academic prototype using synthetic accounts. Not a complete production
+healthcare authentication system: add login rate limits, email verification,
+password reset, refresh/revocation, secure deployment, and security review.
+"""
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from uuid import UUID, uuid4
+import os
+
+import jwt
+import psycopg
+from dotenv import dotenv_values
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from jwt.exceptions import InvalidTokenError
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pwdlib import PasswordHash
+from psycopg.errors import UniqueViolation
+from psycopg.rows import dict_row
+
+from database import connect
+
+router = APIRouter(prefix="/auth", tags=["Authentication"])
+_passwords = PasswordHash.recommended()
+_bearer = HTTPBearer(auto_error=False)
+_TOKEN_TTL_MINUTES = 30
+
+
+class RegisterPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    full_name: str = Field(min_length=2, max_length=100)
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=128)
+    # No role property: visitors may only create patient accounts.
+
+
+class LoginPayload(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class PublicUser(BaseModel):
+    id: UUID
+    full_name: str
+    email: EmailStr
+    role: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+
+def _secret() -> str:
+    env_file = Path(__file__).with_name(".env")
+    key = os.environ.get("NUTRISOLVE_JWT_SECRET") or dotenv_values(env_file).get("NUTRISOLVE_JWT_SECRET")
+    if not key or len(key) < 32:
+        raise RuntimeError("Configure NUTRISOLVE_JWT_SECRET with >=32 random characters in backend/.env")
+    return key
+
+
+def create_access_token(user_id: UUID, now: datetime | None = None) -> str:
+    issued = now or datetime.now(timezone.utc)
+    return jwt.encode(
+        {
+            "sub": str(user_id),
+            "iat": issued,
+            "exp": issued + timedelta(minutes=_TOKEN_TTL_MINUTES),
+            "iss": "nutrisolve",
+            "aud": "nutrisolve-api",
+        },
+        _secret(),
+        algorithm="HS256",
+    )
+
+
+def decode_access_token(token: str) -> UUID:
+    claims = jwt.decode(
+        token,
+        _secret(),
+        algorithms=["HS256"],
+        issuer="nutrisolve",
+        audience="nutrisolve-api",
+        options={"require": ["sub", "iat", "exp", "iss", "aud"]},
+    )
+    return UUID(claims["sub"])
+
+
+def unauthorized() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or expired credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def public_user(row: dict) -> dict:
+    return {key: row[key] for key in ("id", "full_name", "email", "role")}
+
+
+@router.post("/register", response_model=PublicUser, status_code=status.HTTP_201_CREATED)
+def register(payload: RegisterPayload):
+    # Never accept role, is_active or an ID from the client.
+    email = str(payload.email).strip().lower()
+    full_name = payload.full_name.strip()
+    if len(full_name) < 2:
+        raise HTTPException(422, "Full name must contain at least two non-space characters")
+    user_id = uuid4()
+    password_hash = _passwords.hash(payload.password)
+    try:
+        with connect() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """INSERT INTO auth_users (id, full_name, email, password_hash, role)
+                       VALUES (%s, %s, %s, %s, 'patient')
+                       RETURNING id, full_name, email, role""",
+                    (user_id, full_name, email, password_hash),
+                )
+                row = cur.fetchone()
+    except UniqueViolation:
+        raise HTTPException(status.HTTP_409_CONFLICT, "An account with that email already exists")
+    return public_user(row)
+
+
+@router.post("/login", response_model=TokenResponse)
+def login(payload: LoginPayload):
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT id, password_hash, is_active FROM auth_users WHERE LOWER(email) = %s",
+                (str(payload.email).strip().lower(),),
+            )
+            user = cur.fetchone()
+    if user is None or not user["is_active"] or not _passwords.verify(payload.password, user["password_hash"]):
+        raise unauthorized()
+    return TokenResponse(access_token=create_access_token(user["id"]))
+
+
+def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)):
+    if credentials is None:
+        raise unauthorized()
+    try:
+        user_id = decode_access_token(credentials.credentials)
+    except (InvalidTokenError, ValueError, TypeError):
+        raise unauthorized()
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT id, full_name, email, role, is_active FROM auth_users WHERE id = %s",
+                (user_id,),
+            )
+            user = cur.fetchone()
+    if user is None or not user["is_active"]:
+        raise unauthorized()
+    return user
+
+
+def require_roles(*allowed_roles: str):
+    def check(user: dict = Depends(current_user)) -> dict:
+        if user["role"] not in allowed_roles:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Not permitted for this account")
+        return user
+    return check
+
+
+@router.get("/me", response_model=PublicUser)
+def me(user: dict = Depends(current_user)):
+    return public_user(user)
+
+
+@router.get("/dietitian-check")
+def dietitian_check(user: dict = Depends(require_roles("dietitian", "admin"))):
+    # Demonstrates a protected endpoint; not a clinical-data endpoint.
+    return {"status": "authorized", "role": user["role"]}
