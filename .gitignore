@@ -27,3 +27,15 @@ dist/
  Local database files
 *.sqlite
 *.sqlite3
+# Local editor settings
+.vscode/
+
+# Deployment metadata
+.vercel/
+
+# Additional private credentials
+*.pem
+*.key
+
+# Python packaging
+*.egg-info/
