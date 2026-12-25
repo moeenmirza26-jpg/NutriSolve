@@ -168,6 +168,15 @@ async function saveAssignedProfile() {
     editorError.value = 'Enter the patient ID of an assigned patient.'
     return
   }
+  if (!UUID_PATTERN.test(patientId)) {
+    editorError.value = 'Patient ID must be the full ID (a UUID such as 1a2b3c4d-...). Use Create profile from the patient list to fill it in.'
+    return
+  }
+  const missingError = requiredProfileError(form)
+  if (missingError) {
+    editorError.value = missingError
+    return
+  }
   editorSaving.value = true
   editorError.value = ''
   editorNotice.value = ''
@@ -183,7 +192,12 @@ async function saveAssignedProfile() {
       if (response.status === 403) throw new Error('This account does not have dietitian access.')
       if (response.status === 404) throw new Error('This patient is not assigned to you, or no profile exists for them yet.')
       if (response.status === 409) throw new Error('A profile already exists for this patient. Use Edit instead.')
-      if (response.status === 422) throw new Error('Check the date, height, weight and selected options.')
+      if (response.status === 422) {
+        const badPatientId = Array.isArray(data.detail) && data.detail.some((d) => d.loc?.includes('patient_id'))
+        throw new Error(badPatientId
+          ? 'Patient ID must be the full ID from the patient list.'
+          : 'Check the date, height, weight and selected options.')
+      }
       throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save patient profile.')
     }
     editor.value = null
@@ -296,6 +310,26 @@ async function loadPatientProfile() {
   }
 }
 
+// KAN-44: required profile fields. Allergies and medical conditions must be answered (enter "None").
+const PROFILE_REQUIRED_FIELDS = [
+  ['date_of_birth', 'date of birth'],
+  ['height_cm', 'height'],
+  ['weight_kg', 'weight'],
+  ['activity_level', 'activity level'],
+  ['dietary_goal', 'dietary goal'],
+  ['allergies', 'allergies (enter None if none)'],
+  ['medical_conditions', 'medical conditions (enter None if none)'],
+]
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function requiredProfileError(p) {
+  const missing = PROFILE_REQUIRED_FIELDS
+    .filter(([key]) => String(p[key] ?? '').trim() === '')
+    .map(([, label]) => label)
+  return missing.length ? `Complete the required fields: ${missing.join(', ')}.` : ''
+}
+
 function profileFormToPayload(p) {
   return {
     date_of_birth: p.date_of_birth || null,
@@ -310,6 +344,11 @@ function profileFormToPayload(p) {
 
 async function savePatientProfile() {
   if (user.value?.role !== 'patient' || !accessToken.value || profileSaving.value) return
+  const missingError = requiredProfileError(patientProfile.value)
+  if (missingError) {
+    profileError.value = missingError
+    return
+  }
   profileSaving.value = true
   profileError.value = ''
   profileNotice.value = ''
@@ -613,19 +652,19 @@ function logout() {
                   <div class="form-grid">
                     <div class="field">
                       <label for="editor-birth-date">Date of Birth</label>
-                      <input id="editor-birth-date" v-model="editor.form.date_of_birth" type="date" min="1900-01-01" :max="new Date().toISOString().slice(0, 10)" />
+                      <input id="editor-birth-date" required v-model="editor.form.date_of_birth" type="date" min="1900-01-01" :max="new Date().toISOString().slice(0, 10)" />
                     </div>
                     <div class="field">
                       <label for="editor-height">Height (cm)</label>
-                      <input id="editor-height" v-model="editor.form.height_cm" type="number" min="50" max="250" step="0.1" placeholder="e.g. 175" />
+                      <input id="editor-height" required v-model="editor.form.height_cm" type="number" min="50" max="250" step="0.1" placeholder="e.g. 175" />
                     </div>
                     <div class="field">
                       <label for="editor-weight">Weight (kg)</label>
-                      <input id="editor-weight" v-model="editor.form.weight_kg" type="number" min="10" max="400" step="0.1" placeholder="e.g. 70" />
+                      <input id="editor-weight" required v-model="editor.form.weight_kg" type="number" min="10" max="400" step="0.1" placeholder="e.g. 70" />
                     </div>
                     <div class="field">
                       <label for="editor-activity">Activity Level</label>
-                      <select id="editor-activity" v-model="editor.form.activity_level">
+                      <select id="editor-activity" required v-model="editor.form.activity_level">
                         <option value="">Select activity level</option>
                         <option value="sedentary">Sedentary</option>
                         <option value="light">Light</option>
@@ -636,7 +675,7 @@ function logout() {
                     </div>
                     <div class="field">
                       <label for="editor-goal">Dietary Goal</label>
-                      <select id="editor-goal" v-model="editor.form.dietary_goal">
+                      <select id="editor-goal" required v-model="editor.form.dietary_goal">
                         <option value="">Select dietary goal</option>
                         <option value="maintenance">Maintenance</option>
                         <option value="weight_loss">Weight loss</option>
@@ -647,11 +686,11 @@ function logout() {
                   </div>
                   <div class="field">
                     <label for="editor-allergies">Allergies (synthetic test data)</label>
-                    <textarea id="editor-allergies" v-model="editor.form.allergies" rows="3" maxlength="2000" placeholder="Leave blank if none"></textarea>
+                    <textarea id="editor-allergies" required v-model="editor.form.allergies" rows="3" maxlength="2000" placeholder="Enter None if there are none"></textarea>
                   </div>
                   <div class="field">
                     <label for="editor-conditions">Medical Conditions (synthetic test data)</label>
-                    <textarea id="editor-conditions" v-model="editor.form.medical_conditions" rows="3" maxlength="2000" placeholder="Leave blank if none"></textarea>
+                    <textarea id="editor-conditions" required v-model="editor.form.medical_conditions" rows="3" maxlength="2000" placeholder="Enter None if there are none"></textarea>
                   </div>
                   <p v-if="editorError" class="error" role="alert">{{ editorError }}</p>
                   <div class="form-actions">
@@ -761,19 +800,19 @@ function logout() {
                 <div class="form-grid">
                   <div class="field">
                     <label for="birth-date">Date of Birth</label>
-                    <input id="birth-date" v-model="patientProfile.date_of_birth" type="date" min="1900-01-01" :max="new Date().toISOString().slice(0, 10)" />
+                    <input id="birth-date" required v-model="patientProfile.date_of_birth" type="date" min="1900-01-01" :max="new Date().toISOString().slice(0, 10)" />
                   </div>
                   <div class="field">
                     <label for="height">Height (cm)</label>
-                    <input id="height" v-model="patientProfile.height_cm" type="number" min="50" max="250" step="0.1" placeholder="e.g. 175" />
+                    <input id="height" required v-model="patientProfile.height_cm" type="number" min="50" max="250" step="0.1" placeholder="e.g. 175" />
                   </div>
                   <div class="field">
                     <label for="weight">Weight (kg)</label>
-                    <input id="weight" v-model="patientProfile.weight_kg" type="number" min="10" max="400" step="0.1" placeholder="e.g. 70" />
+                    <input id="weight" required v-model="patientProfile.weight_kg" type="number" min="10" max="400" step="0.1" placeholder="e.g. 70" />
                   </div>
                   <div class="field">
                     <label for="activity">Activity Level</label>
-                    <select id="activity" v-model="patientProfile.activity_level">
+                    <select id="activity" required v-model="patientProfile.activity_level">
                       <option value="">Select activity level</option>
                       <option value="sedentary">Sedentary</option>
                       <option value="light">Light</option>
@@ -784,7 +823,7 @@ function logout() {
                   </div>
                   <div class="field">
                     <label for="goal">Dietary Goal</label>
-                    <select id="goal" v-model="patientProfile.dietary_goal">
+                    <select id="goal" required v-model="patientProfile.dietary_goal">
                       <option value="">Select dietary goal</option>
                       <option value="maintenance">Maintenance</option>
                       <option value="weight_loss">Weight loss</option>
@@ -795,11 +834,11 @@ function logout() {
                 </div>
                 <div class="field">
                   <label for="allergies">Allergies (synthetic test data)</label>
-                  <textarea id="allergies" v-model="patientProfile.allergies" rows="3" maxlength="2000" placeholder="Leave blank if none"></textarea>
+                  <textarea id="allergies" required v-model="patientProfile.allergies" rows="3" maxlength="2000" placeholder="Enter None if there are none"></textarea>
                 </div>
                 <div class="field">
                   <label for="medical-conditions">Medical Conditions (synthetic test data)</label>
-                  <textarea id="medical-conditions" v-model="patientProfile.medical_conditions" rows="3" maxlength="2000" placeholder="Leave blank if none"></textarea>
+                  <textarea id="medical-conditions" required v-model="patientProfile.medical_conditions" rows="3" maxlength="2000" placeholder="Enter None if there are none"></textarea>
                 </div>
                 <div class="form-actions">
                   <button class="primary-button save-profile" type="submit" :disabled="profileSaving || profileLoading">

@@ -21,8 +21,8 @@ BODY = {
     "weight_kg": 70,
     "activity_level": "moderate",
     "dietary_goal": "general_health",
-    "allergies": "",
-    "medical_conditions": "",
+    "allergies": "None",
+    "medical_conditions": "None",
 }
 
 
