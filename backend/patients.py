@@ -55,6 +55,10 @@ class ProfileOut(ProfilePayload):
     user_id: UUID
 
 
+class AssignedPatientOut(ProfileOut):
+    full_name: str
+
+
 _FIELDS = ('date_of_birth', 'height_cm', 'weight_kg', 'activity_level',
            'dietary_goal', 'allergies', 'medical_conditions')
 
@@ -100,13 +104,14 @@ def upsert_my_profile(payload: ProfilePayload, user: dict = Depends(require_role
             return cur.fetchone()
 
 
-@router.get('/assigned', response_model=list[ProfileOut])
+@router.get('/assigned', response_model=list[AssignedPatientOut])
 def list_assigned_patient_profiles(user: dict = Depends(require_roles('dietitian'))):
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute('''SELECT p.user_id, p.date_of_birth, p.height_cm, p.weight_kg,
+            cur.execute('''SELECT p.user_id, u.full_name, p.date_of_birth, p.height_cm, p.weight_kg,
                                   p.activity_level, p.dietary_goal, p.allergies, p.medical_conditions
                            FROM patient_profiles p
+                           JOIN auth_users u ON u.id=p.user_id
                            JOIN dietitian_patient_assignments a ON a.patient_id=p.user_id
                            JOIN auth_users d ON d.id=a.dietitian_id AND d.role='dietitian' AND d.is_active
                            WHERE a.dietitian_id=%s
@@ -114,13 +119,14 @@ def list_assigned_patient_profiles(user: dict = Depends(require_roles('dietitian
             return cur.fetchall()
 
 
-@router.get('/assigned/{patient_id}', response_model=ProfileOut)
+@router.get('/assigned/{patient_id}', response_model=AssignedPatientOut)
 def get_assigned_patient_profile(patient_id: UUID, user: dict = Depends(require_roles('dietitian'))):
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute('''SELECT p.user_id, p.date_of_birth, p.height_cm, p.weight_kg,
+            cur.execute('''SELECT p.user_id, u.full_name, p.date_of_birth, p.height_cm, p.weight_kg,
                                   p.activity_level, p.dietary_goal, p.allergies, p.medical_conditions
                            FROM patient_profiles p
+                           JOIN auth_users u ON u.id=p.user_id
                            JOIN dietitian_patient_assignments a ON a.patient_id=p.user_id
                            WHERE a.dietitian_id=%s AND p.user_id=%s''',
                         (user['id'], patient_id))
@@ -180,3 +186,24 @@ def update_assigned_patient_profile(patient_id: UUID, payload: ProfilePayload,
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient profile not found')
     return row
+
+
+class RosterItem(BaseModel):
+    patient_id: UUID
+    full_name: str
+    has_profile: bool
+
+
+@router.get('/roster', response_model=list[RosterItem])
+def list_assigned_roster(user: dict = Depends(require_roles('dietitian'))):
+    # Every assigned patient, including those without a profile yet (names only for them).
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute('''SELECT a.patient_id, u.full_name, (p.user_id IS NOT NULL) AS has_profile
+                           FROM dietitian_patient_assignments a
+                           JOIN auth_users d ON d.id=a.dietitian_id AND d.role='dietitian' AND d.is_active
+                           JOIN auth_users u ON u.id=a.patient_id AND u.role='patient' AND u.is_active
+                           LEFT JOIN patient_profiles p ON p.user_id=a.patient_id
+                           WHERE a.dietitian_id=%s
+                           ORDER BY u.full_name''', (user['id'],))
+            return cur.fetchall()

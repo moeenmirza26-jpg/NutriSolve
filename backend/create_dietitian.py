@@ -12,6 +12,7 @@ from __future__ import annotations
 from getpass import getpass
 from uuid import uuid4
 import re
+import unicodedata
 
 from psycopg.errors import UniqueViolation
 from pwdlib import PasswordHash
@@ -31,9 +32,11 @@ def main() -> None:
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) or len(email) > 254:
         raise SystemExit("Enter a valid email address.")
 
-    password = getpass("New password (at least 12 characters): ")
-    if not 12 <= len(password) <= 128:
-        raise SystemExit("Password must contain 12–128 characters.")
+    password = getpass("New password (8+ characters, one uppercase letter, one special character): ")
+    if not 8 <= len(password) <= 128:
+        raise SystemExit("Password must contain 8–128 characters.")
+    if not any("A" <= c <= "Z" for c in password) or not any(unicodedata.category(c)[0] in "PS" for c in password):
+        raise SystemExit("Password needs at least one uppercase letter and one special character (such as !, @ or #).")
     if password != getpass("Confirm password: "):
         raise SystemExit("Passwords do not match.")
 
