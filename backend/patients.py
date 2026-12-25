@@ -128,3 +128,55 @@ def get_assigned_patient_profile(patient_id: UUID, user: dict = Depends(require_
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient profile not found')
     return row
+
+
+_RETURNING = '''RETURNING user_id, date_of_birth, height_cm, weight_kg,
+                          activity_level, dietary_goal, allergies, medical_conditions'''
+
+
+def _is_assigned_patient(cur, dietitian_id: UUID, patient_id: UUID) -> bool:
+    cur.execute('''SELECT 1 FROM dietitian_patient_assignments a
+                   JOIN auth_users d ON d.id=a.dietitian_id AND d.role='dietitian' AND d.is_active
+                   JOIN auth_users p ON p.id=a.patient_id AND p.role='patient' AND p.is_active
+                   WHERE a.dietitian_id=%s AND a.patient_id=%s''', (dietitian_id, patient_id))
+    return cur.fetchone() is not None
+
+
+@router.post('/assigned/{patient_id}', response_model=ProfileOut, status_code=status.HTTP_201_CREATED)
+def create_assigned_patient_profile(patient_id: UUID, payload: ProfilePayload,
+                                    user: dict = Depends(require_roles('dietitian'))):
+    values = payload.model_dump()
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            if not _is_assigned_patient(cur, user['id'], patient_id):
+                raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient profile not found')
+            cur.execute(f'''INSERT INTO patient_profiles
+                (user_id, date_of_birth, height_cm, weight_kg, activity_level,
+                 dietary_goal, allergies, medical_conditions)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                ON CONFLICT (user_id) DO NOTHING
+                {_RETURNING}''',
+                (patient_id, *(values[field] for field in _FIELDS)))
+            row = cur.fetchone()
+    if row is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, 'Patient profile already exists; use PUT to update it')
+    return row
+
+
+@router.put('/assigned/{patient_id}', response_model=ProfileOut)
+def update_assigned_patient_profile(patient_id: UUID, payload: ProfilePayload,
+                                    user: dict = Depends(require_roles('dietitian'))):
+    values = payload.model_dump()
+    assignments = ', '.join(f'{field}=%s' for field in _FIELDS)
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            if not _is_assigned_patient(cur, user['id'], patient_id):
+                raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient profile not found')
+            cur.execute(f'''UPDATE patient_profiles SET {assignments}, updated_at=NOW()
+                            WHERE user_id=%s
+                            {_RETURNING}''',
+                        (*(values[field] for field in _FIELDS), patient_id))
+            row = cur.fetchone()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient profile not found')
+    return row

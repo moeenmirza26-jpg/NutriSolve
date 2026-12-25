@@ -28,9 +28,6 @@ def main():
                 raise SystemExit('Both accounts must be active.')
             if dietitian['role'] != 'dietitian' or patient['role'] != 'patient':
                 raise SystemExit('Role mismatch. Expected dietitian and patient accounts.')
-            cur.execute('SELECT 1 FROM patient_profiles WHERE user_id=%s', (patient['id'],))
-            if cur.fetchone() is None:
-                raise SystemExit('Patient must save a profile first (PUT /patients/me).')
             cur.execute('''INSERT INTO dietitian_patient_assignments (dietitian_id,patient_id)
                            VALUES (%s,%s) ON CONFLICT DO NOTHING''', (dietitian['id'], patient['id']))
     print('Synthetic patient assignment is ready. Refresh the dietitian dashboard.')
