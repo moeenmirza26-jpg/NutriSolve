@@ -19,18 +19,20 @@ router = APIRouter(prefix='/patients', tags=['Patient Profiles'])
 
 class ProfilePayload(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    date_of_birth: date | None = None
-    height_cm: Decimal | None = Field(default=None, ge=50, le=250, max_digits=5, decimal_places=1)
-    weight_kg: Decimal | None = Field(default=None, ge=10, le=400, max_digits=5, decimal_places=1)
-    activity_level: str | None = None
-    dietary_goal: str | None = None
-    allergies: str = Field(default='', max_length=2000)
-    medical_conditions: str = Field(default='', max_length=2000)
+    # KAN-44: all fields are required on write. Allergies and medical conditions
+    # must be answered explicitly (enter "None" if there are none).
+    date_of_birth: date
+    height_cm: Decimal = Field(ge=50, le=250, max_digits=5, decimal_places=1)
+    weight_kg: Decimal = Field(ge=10, le=400, max_digits=5, decimal_places=1)
+    activity_level: str
+    dietary_goal: str
+    allergies: str = Field(min_length=1, max_length=2000)
+    medical_conditions: str = Field(min_length=1, max_length=2000)
 
     @field_validator('date_of_birth')
     @classmethod
-    def validate_birth_date(cls, value: date | None):
-        if value is not None and (value > date.today() or value.year < 1900):
+    def validate_birth_date(cls, value: date):
+        if value > date.today() or value.year < 1900:
             raise ValueError('Enter a valid date of birth')
         return value
 
@@ -38,21 +40,37 @@ class ProfilePayload(BaseModel):
     @classmethod
     def validate_activity(cls, value):
         choices = {'sedentary', 'light', 'moderate', 'active', 'very_active'}
-        if value is not None and value not in choices:
+        if value not in choices:
             raise ValueError(f'Activity level must be one of: {", ".join(sorted(choices))}')
+        return value
+
+    @field_validator('allergies', 'medical_conditions')
+    @classmethod
+    def require_explicit_answer(cls, value: str):
+        value = value.strip()
+        if not value:
+            raise ValueError('Enter "None" if there are none')
         return value
 
     @field_validator('dietary_goal')
     @classmethod
     def validate_goal(cls, value):
         choices = {'maintenance', 'weight_loss', 'weight_gain', 'general_health'}
-        if value is not None and value not in choices:
+        if value not in choices:
             raise ValueError(f'Dietary goal must be one of: {", ".join(sorted(choices))}')
         return value
 
 
-class ProfileOut(ProfilePayload):
+# Read model: optional fields so that profiles saved before KAN-44 still load.
+class ProfileOut(BaseModel):
     user_id: UUID
+    date_of_birth: date | None = None
+    height_cm: Decimal | None = None
+    weight_kg: Decimal | None = None
+    activity_level: str | None = None
+    dietary_goal: str | None = None
+    allergies: str = ''
+    medical_conditions: str = ''
 
 
 class AssignedPatientOut(ProfileOut):
