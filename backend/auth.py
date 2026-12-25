@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 import os
+import unicodedata
 
 import jwt
 import psycopg
@@ -15,7 +16,7 @@ from dotenv import dotenv_values
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt.exceptions import InvalidTokenError
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from pwdlib import PasswordHash
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
@@ -28,15 +29,33 @@ _bearer = HTTPBearer(auto_error=False)
 _TOKEN_TTL_MINUTES = 30
 
 
-class RegisterPayload(BaseModel):
+class EmailPayload(BaseModel):
+    email: EmailStr
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def lowercase_email(cls, value):
+        if isinstance(value, str) and value != value.lower():
+            raise ValueError("Use lowercase letters in your email address.")
+        return value
+
+
+class RegisterPayload(EmailPayload):
     model_config = ConfigDict(extra="forbid")
     full_name: str = Field(min_length=2, max_length=100)
     email: EmailStr
-    password: str = Field(min_length=12, max_length=128)
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def password_rules(cls, value):
+        if not any("A" <= c <= "Z" for c in value) or not any(unicodedata.category(c)[0] in "PS" for c in value):
+            raise ValueError("Use at least 8 characters, one uppercase letter and one special character (such as !, @ or #).")
+        return value
     # No role property: visitors may only create patient accounts.
 
 
-class LoginPayload(BaseModel):
+class LoginPayload(EmailPayload):
     email: EmailStr
     password: str
 
