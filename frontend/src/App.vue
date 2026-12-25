@@ -82,6 +82,35 @@ const editorSaving = ref(false)
 const editorError = ref('')
 const editorNotice = ref('')
 
+// KAN-43: every assigned patient by name, including patients without a profile yet.
+const roster = ref([])
+const rosterLoading = ref(false)
+const rosterError = ref('')
+
+async function loadRoster() {
+  if (user.value?.role !== 'dietitian' || !accessToken.value) return
+  rosterLoading.value = true
+  rosterError.value = ''
+  try {
+    const response = await fetch('/api/patients/roster', {
+      headers: { Authorization: `Bearer ${accessToken.value}` },
+    })
+    const data = await readJsonResponse(response)
+    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Unable to load patient names.')
+    if (!Array.isArray(data)) throw new Error('Unexpected patient roster response.')
+    roster.value = data
+  } catch (err) {
+    roster.value = []
+    rosterError.value = err instanceof Error ? err.message : 'Unable to load patient names.'
+  } finally {
+    rosterLoading.value = false
+  }
+}
+
+function profileFor(patientId) {
+  return assignedPatients.value.find((patient) => patient.user_id === patientId)
+}
+
 function emptyProfileForm() {
   return {
     date_of_birth: '', height_cm: '', weight_kg: '',
@@ -91,6 +120,8 @@ function emptyProfileForm() {
 
 function resetDietitianData() {
   assignedPatients.value = []
+  roster.value = []
+  rosterError.value = ''
   selectedPatient.value = null
   assignedError.value = ''
   detailError.value = ''
@@ -103,8 +134,8 @@ function closeEditor() {
   editorNotice.value = ''
 }
 
-function openCreateProfile() {
-  editor.value = { mode: 'create', patientId: '', form: emptyProfileForm() }
+function openCreateProfile(patientId = '') {
+  editor.value = { mode: 'create', patientId: String(patientId), form: emptyProfileForm() }
   editorError.value = ''
   editorNotice.value = ''
 }
@@ -157,7 +188,8 @@ async function saveAssignedProfile() {
     }
     editor.value = null
     await loadAssignedPatients()
-    selectedPatient.value = data
+    // Write responses carry profile fields only; refetch so the patient's name is shown.
+    await viewAssignedPatient(patientId)
     editorNotice.value = mode === 'create' ? 'Patient profile created.' : 'Patient profile updated.'
   } catch (err) {
     editorError.value = err instanceof Error ? err.message : 'Could not save patient profile.'
@@ -168,6 +200,7 @@ async function saveAssignedProfile() {
 
 async function loadAssignedPatients() {
   if (user.value?.role !== 'dietitian' || !accessToken.value) return
+  loadRoster()
   assignedLoading.value = true
   assignedError.value = ''
   selectedPatient.value = null
@@ -308,6 +341,7 @@ function selectSection(sectionId) {
   activeSection.value = sectionId
   if (sectionId === 'profile' && user.value?.role === 'patient') loadPatientProfile()
   if (sectionId === 'patients' && user.value?.role === 'dietitian') loadAssignedPatients()
+  if (sectionId === 'overview' && user.value?.role === 'dietitian') loadRoster()
 }
 
 
@@ -422,6 +456,7 @@ async function submitForm() {
     clearPatientProfile()
     resetDietitianData()
     nutritionResult.value = null
+    if (user.value.role === 'dietitian') loadRoster()
     message.value = 'Login successful.'
   } catch (err) {
     accessToken.value = ''
@@ -539,6 +574,20 @@ function logout() {
                   <p>{{ backendStatus }}</p>
                   <p>Authentication successful</p>
                 </section>
+                <section v-if="user.role === 'dietitian'" class="info-card">
+                  <h3>Assigned Patients</h3>
+                  <p v-if="rosterLoading" role="status">Loading patients...</p>
+                  <p v-else-if="rosterError" class="error" role="alert">{{ rosterError }}</p>
+                  <template v-else>
+                    <p><strong>Count:</strong> {{ roster.length }}</p>
+                    <ul v-if="roster.length">
+                      <li v-for="item in roster" :key="item.patient_id">
+                        {{ item.full_name }}<span v-if="!item.has_profile" class="subtitle"> (no profile yet)</span>
+                      </li>
+                    </ul>
+                    <p v-else class="empty-state">No assigned patients yet.</p>
+                  </template>
+                </section>
               </div>
             </div>
             <div v-else-if="activeSection === 'patients' && user.role === 'dietitian'">
@@ -548,7 +597,7 @@ function logout() {
                 <button class="secondary-button" type="button" :disabled="assignedLoading" @click="loadAssignedPatients">
                   {{ assignedLoading ? 'Refreshing...' : 'Refresh Assigned Patients' }}
                 </button>
-                <button class="primary-button save-profile" type="button" :disabled="editorSaving" @click="openCreateProfile">
+                <button class="primary-button save-profile" type="button" :disabled="editorSaving" @click="openCreateProfile()">
                   Create Patient Profile
                 </button>
               </div>
@@ -615,25 +664,33 @@ function logout() {
               </section>
               <p v-if="assignedLoading" role="status">Loading assigned patients...</p>
               <p v-if="assignedError" class="error" role="alert">{{ assignedError }}</p>
-              <p v-if="!assignedLoading && !assignedError && assignedPatients.length === 0" class="empty-state">
+              <p v-if="!assignedLoading && !assignedError && roster.length === 0" class="empty-state">
                 No assigned patient profiles. Assignments are set up by an authorized local project operator, not through public registration.
               </p>
-              <div v-if="assignedPatients.length" class="patient-list">
-                <article v-for="patient in assignedPatients" :key="patient.user_id" class="info-card patient-list-item">
+              <div v-if="roster.length" class="patient-list">
+                <article v-for="item in roster" :key="item.patient_id" class="info-card patient-list-item">
                   <div>
-                    <h3>Patient profile</h3>
-                    <p><strong>Patient ID:</strong> {{ patient.user_id }}</p>
-                    <p><strong>Dietary goal:</strong> {{ patient.dietary_goal || 'Not provided' }}</p>
+                    <h3>{{ item.full_name }}</h3>
+                    <p class="subtitle">Patient ID: {{ item.patient_id }}</p>
+                    <template v-if="item.has_profile">
+                      <p><strong>Dietary goal:</strong> {{ profileFor(item.patient_id)?.dietary_goal || 'Not provided' }}</p>
+                      <p><strong>Meal plans:</strong> Not yet available (planned for a later sprint).</p>
+                    </template>
+                    <p v-else><strong>Profile:</strong> No profile yet.</p>
                   </div>
-                  <button class="secondary-button" type="button" :disabled="detailLoading" @click="viewAssignedPatient(patient.user_id)">
+                  <button v-if="item.has_profile" class="secondary-button" type="button" :disabled="detailLoading" @click="viewAssignedPatient(item.patient_id)">
                     View profile
+                  </button>
+                  <button v-else class="primary-button save-profile" type="button" :disabled="editorSaving" @click="openCreateProfile(item.patient_id)">
+                    Create profile
                   </button>
                 </article>
               </div>
+              <p v-if="rosterError" class="error" role="alert">{{ rosterError }}</p>
               <p v-if="detailError" class="error" role="alert">{{ detailError }}</p>
               <p v-if="detailLoading" role="status">Loading selected profile...</p>
               <section v-if="selectedPatient" class="info-card patient-detail">
-                <h3>Selected Patient</h3>
+                <h3>{{ selectedPatient.full_name }}</h3>
                 <p><strong>Patient ID:</strong> {{ selectedPatient.user_id }}</p>
                 <p><strong>Date of birth:</strong> {{ selectedPatient.date_of_birth || 'Not provided' }}</p>
                 <p><strong>Height (cm):</strong> {{ selectedPatient.height_cm ?? 'Not provided' }}</p>
@@ -642,6 +699,7 @@ function logout() {
                 <p><strong>Dietary goal:</strong> {{ selectedPatient.dietary_goal || 'Not provided' }}</p>
                 <p><strong>Allergies:</strong> {{ selectedPatient.allergies || 'Not provided' }}</p>
                 <p><strong>Medical conditions:</strong> {{ selectedPatient.medical_conditions || 'Not provided' }}</p>
+                <p><strong>Meal plans:</strong> Not yet available (planned for a later sprint).</p>
                 <div class="form-actions">
                   <button class="primary-button save-profile" type="button" :disabled="editorSaving" @click="openEditProfile">Edit Profile</button>
                   <button class="secondary-button" type="button" @click="selectedPatient = null">Close details</button>

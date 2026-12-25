@@ -67,6 +67,7 @@ class PatientPermissionTests(unittest.TestCase):
 
         synthetic_profile = {
             "user_id": self.patient_id,
+            "full_name": "Synthetic Patient",
             "date_of_birth": None,
             "height_cm": None,
             "weight_kg": None,
@@ -93,6 +94,7 @@ class PatientPermissionTests(unittest.TestCase):
             response.json()["user_id"],
             str(self.patient_id)
         )
+        self.assertEqual(response.json()["full_name"], "Synthetic Patient")
 
 
 if __name__ == "__main__":
