@@ -61,3 +61,50 @@ An unassigned patient gives the dietitian a 404. Admins are refused (403). A sig
 - The same food cannot be in both lists. The check ignores capitals and extra spaces, so "Rice" and " rice " clash. This returns 422.
 - Unknown fields return 422.
 - Every save sets `updated_at` and `updated_by`, which is the patient or dietitian who saved.
+
+## Recipes (for Affan and Muddassar)
+
+Recipes hold nutrition per serving and an ingredient list. Admins create and edit them. Admins and dietitians read them. Patients cannot use these endpoints.
+
+**Endpoints**
+
+| Who | Method and path |
+|---|---|
+| Admin | `POST /recipes` (201), `PUT /recipes/{id}` (replaces the recipe and its whole ingredient list) |
+| Admin and dietitian | `GET /recipes?limit=50&offset=0` (limit 1 to 100), `GET /recipes/{id}` |
+
+Errors: 401 when signed out, 403 for the wrong role, 404 for a missing recipe, 409 for a duplicate name, 422 for invalid data.
+
+**Recipe fields**
+
+| Field | Rule |
+|---|---|
+| `name` | 1 to 120 characters after trimming; spaces collapsed; unique ignoring capitals |
+| `servings` | whole number, 1 to 50 |
+| `calories_kcal` | per serving, 0 to 5000 |
+| `protein_g`, `carbs_g`, `fat_g`, `free_sugars_g`, `saturated_fat_g` | per serving, 0 to 500 grams each |
+| `salt_g` | per serving, 0 to 50 grams |
+| `ingredients` | list of 1 to 50 ingredients |
+
+Leave a nutrient out, or send `null`, when it is unknown. It is stored and returned as `null`, never as 0. The status is set by the server: a new recipe is `draft`, and any edit sets it back to `draft`. Approval is not in this release.
+
+**Ingredient fields**
+
+| Field | Rule |
+|---|---|
+| `name` | 1 to 80 characters after trimming; spaces collapsed |
+| `amount` | above 0, up to 10000, at most 2 decimal places |
+| `unit` | `g` (grams), `ml` (millilitres) or `piece` |
+| `allergens` | a list of codes, or `null` when not checked. `[]` means checked and none found |
+
+Allergen codes: `peanuts`, `tree_nuts`, `milk`, `eggs`, `wheat`, `fish`, `shellfish`, `sesame`.
+
+**Rules**
+
+- Ingredients are numbered from 0 in the order sent. Clients don't send positions.
+- `PUT` replaces the recipe and its ingredients in one transaction.
+- NaN and Infinity are rejected for every number.
+- Unknown fields, including `status`, return 422.
+- Duplicate allergen codes in one ingredient are removed.
+
+**First admin account:** run `create_admin.py` from the project root in the terminal. It asks for a name, email and password, and you type the password at the prompt.
