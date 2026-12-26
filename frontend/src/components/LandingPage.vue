@@ -1,44 +1,211 @@
 <script setup>
-import { ref, nextTick } from 'vue'
-const step = ref(0)
-const revealed = ref(false)
-const animateBars = ref(false)
-const firstStep = ref(null)
-const labels = ['Patient Profile', 'Assigned Dietitian View', 'Nutrition Estimate']
-const fields = [['Age', '30 years'], ['Height', '175 cm'], ['Weight', '70 kg'], ['Activity', 'Moderate'], ['Dietary goal', 'Maintenance'], ['Allergies / conditions', 'None reported (demo)']]
-const macros = [{name:'Carbohydrate',range:'287.6–415.4 g',start:45,end:65},{name:'Protein',range:'63.9–223.7 g',start:10,end:35},{name:'Fat',range:'56.8–99.4 g',start:20,end:35}]
-function select(index) {
-  step.value = index
-  animateBars.value = index === 2 && !revealed.value
-  if (index === 2) revealed.value = true
+// The public landing page. It shows only what works today.
+// Anything not built yet is marked "Coming soon". The sample meals are fixed example data.
+import AppLogo from '@/components/AppLogo.vue'
+import { sampleDay, sampleDayKcal, sampleDayName, sampleWeek, slotNames, weekDays } from '@/data/sampleMeals'
+import { photoCredits } from '@/data/photoCredits'
+
+const STEPS = [
+  {
+    title: 'Create the account, then fill in the profile',
+    text: 'The dietitian creates the patient’s account. The patient or dietitian then fills in the profile: measurements, goal, activity, allergies and conditions.',
+    soon: false,
+  },
+  {
+    title: 'Estimate energy needs',
+    text: 'The dietitian estimates energy needs with the Mifflin-St Jeor equation.',
+    soon: false,
+  },
+  {
+    title: 'The AI drafts the week',
+    text: 'Breakfast, lunch, snack and dinner for seven days, close to the target each day.',
+    soon: true,
+  },
+  {
+    title: 'You review and approve',
+    text: 'Swap any meal you don’t like. The patient sees nothing until you say yes.',
+    soon: true,
+  },
+]
+
+// Scrolls to a section on this page. Motion is off when the visitor asks for reduced motion.
+function goTo(event, id) {
+  const target = document.getElementById(id)
+  if (!target) return
+  event.preventDefault()
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+  history.replaceState(null, '', `#${id}`)
 }
-function setFirstStep(el) { firstStep.value = el }
-async function startDemo() { select(0); await nextTick(); firstStep.value?.focus() }
+
+const primaryLink =
+  'inline-flex h-11 items-center justify-center rounded-lg bg-[#F2B63C] px-5 font-semibold text-[#2E2100] hover:bg-[#FFC857] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2B63C]'
+const tealLink =
+  'inline-flex h-11 items-center justify-center rounded-lg bg-primary px-5 font-semibold text-primary-foreground hover:bg-[#085350] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+const outlineLink =
+  'inline-flex h-11 items-center justify-center rounded-lg border border-white/40 px-5 font-semibold text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
+const sectionLink =
+  'rounded-md px-3 py-2 text-[15px] text-[#D6EAE7] hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white'
+const tag =
+  'ml-2 inline-block rounded-md bg-[#FFF3DA] px-2 py-0.5 align-middle text-xs font-semibold text-[#7A4B00]'
 </script>
+
 <template>
-  <div class="landing">
-    <header class="mast wrap"><a class="brand" href="/">Nutri<span>Solve</span></a><nav aria-label="Main navigation"><a href="#how">How it works</a><a href="#next">What's next</a><a href="/login">Log In</a></nav></header>
+  <div class="min-h-screen bg-white text-foreground">
+    <!-- Header and hero -->
+    <header class="bg-sidebar text-white">
+      <nav class="mx-auto flex max-w-[1160px] flex-wrap items-center gap-2 px-6 py-4" aria-label="Main">
+        <a href="/" class="mr-auto flex items-center gap-2 text-lg font-semibold focus-visible:outline-2 focus-visible:outline-white">
+          <AppLogo class="size-7" />
+          NutriSolve
+        </a>
+        <a href="#how" :class="sectionLink" @click="goTo($event, 'how')">How it works</a>
+        <a href="#about" :class="sectionLink" @click="goTo($event, 'about')">About</a>
+        <a href="/login" :class="outlineLink" class="ml-2 h-10 px-4">Sign in</a>
+        <a href="/register" :class="primaryLink" class="h-10 px-4">Create a patient account</a>
+      </nav>
+
+      <div class="mx-auto grid max-w-[1160px] gap-8 px-6 pt-12 pb-10 md:grid-cols-[1.2fr_1fr] md:items-end">
+        <div>
+          <h1 class="text-[clamp(34px,4.3vw,54px)] leading-[1.05] font-semibold tracking-tight text-balance">
+            Clinical nutrition, organised around each patient
+          </h1>
+        </div>
+        <div>
+          <p class="mb-6 max-w-[44ch] text-lg text-[#D6EAE7]">
+            Keep patient profiles in one place, estimate energy needs, and see allergies at a glance. Weekly meal plans are next.
+          </p>
+          <div class="flex flex-wrap gap-3">
+            <a href="/login" :class="outlineLink">Sign in</a>
+            <a href="/register" :class="primaryLink">Create a patient account</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sample plan: a still picture, not a live plan -->
+      <div class="mx-auto max-w-[1104px] px-6">
+        <figure class="rounded-t-2xl bg-white p-4 text-foreground sm:p-5">
+          <figcaption class="mb-3 flex flex-wrap items-center gap-2">
+            <span class="font-semibold">Sample plan</span>
+            <span class="text-sm text-muted-foreground">Example meals for illustration, not a real patient’s plan.</span>
+            <span class="ml-auto rounded-md bg-[#FFF3DA] px-2 py-0.5 text-xs font-semibold text-[#7A4B00]">Coming soon</span>
+          </figcaption>
+          <div class="grid grid-cols-7 gap-1.5 sm:gap-2">
+            <div v-for="(day, dayIndex) in weekDays" :key="day" class="grid gap-1.5 sm:gap-2">
+              <span class="text-center text-xs font-semibold text-muted-foreground">{{ day }}</span>
+              <div v-for="(meal, slot) in sampleWeek[dayIndex]" :key="slotNames[slot]" class="aspect-square overflow-hidden rounded-md">
+                <img :src="meal.img" :alt="meal.name" loading="lazy" class="size-full object-cover" />
+              </div>
+            </div>
+          </div>
+        </figure>
+      </div>
+    </header>
+
     <main>
-      <section class="hero wrap">
-        <div class="intro"><p class="eyebrow">A clearer starting point / 01</p><h1>Clinical nutrition, organized around the patient.</h1><p class="lead">Bring patient information together so dietitians can begin nutrition planning with a clearer picture.</p><div class="actions"><button class="cta" type="button" @click="startDemo">Try the Demo <span aria-hidden="true">→</span></button><a class="outline" href="/register">Get Started</a></div></div>
-        <section class="preview" aria-label="Interactive synthetic product demo">
-          <div class="preview-top"><span>PRODUCT WALKTHROUGH</span><span class="badge">Synthetic demo</span></div>
-          <div class="step-track" aria-hidden="true"><span :style="{ transform: `translateX(${step * 100}%)` }"></span></div>
-          <div class="selectors" role="group" aria-label="Demo steps"><button v-for="(label,index) in labels" :key="label" :ref="index === 0 ? setFirstStep : undefined" type="button" :aria-pressed="step === index" @click="select(index)"><span>0{{ index + 1 }}</span>{{ label }}</button></div>
-          <div class="identity"><span class="avatar" aria-hidden="true">AM</span><div><strong>Alex Morgan</strong><small>DEMO-001 · Fictional adult</small></div><span class="role">{{ ['Patient','Read-only','Sample estimate'][step] }}</span></div>
-          <Transition name="handoff" mode="out-in"><div :key="step" class="panel" aria-live="polite">
-            <template v-if="step < 2"><h2>{{ labels[step] }}</h2><p class="note">{{ step === 0 ? 'Patients maintain their own information in the app.' : 'Assigned dietitians can review the same profile, without editing it.' }}</p><dl class="fields"><div v-for="field in fields" :key="field[0]"><dt>{{ field[0] }}</dt><dd>{{ field[1] }}</dd></div></dl></template>
-            <template v-else><h2>Nutrition Estimate</h2><p class="note">Sample inputs entered manually · male equation</p><div class="energy"><strong>2,556</strong> kcal/day <small>Estimated maintenance energy</small></div><div v-for="macro in macros" :key="macro.name" class="macro"><div><strong>{{ macro.name }}</strong><span>{{ macro.range }}/day</span></div><div class="bar" aria-hidden="true"><span :class="{ grow: animateBars }" :style="{ left: macro.start + '%', width: (macro.end - macro.start) + '%' }"></span></div></div><p class="note">Independent reference ranges, not a meal prescription.</p></template>
-          </div></Transition>
-          <div class="preview-bottom"><small>Fixed sample data · No saving · Not medical advice</small><button v-if="step < 2" type="button" class="next-button" @click="select(step + 1)">Next <span aria-hidden="true">→</span></button><button v-else type="button" class="next-button" @click="startDemo">Restart</button></div>
-        </section>
+      <!-- Four steps -->
+      <section id="how" class="mx-auto max-w-[1160px] scroll-mt-4 px-6 py-20">
+        <h2 class="text-[34px] leading-tight font-semibold tracking-tight">You stay in charge of every plan</h2>
+        <ol class="mt-10 grid gap-7 sm:grid-cols-2 lg:grid-cols-4">
+          <li v-for="(step, index) in STEPS" :key="step.title" class="border-t-2 border-primary pt-4">
+            <h3 class="text-[17px] font-semibold">
+              {{ index + 1 }}. {{ step.title }}
+              <span v-if="step.soon" :class="tag">Coming soon</span>
+            </h3>
+            <p class="mt-2 text-[15px] text-muted-foreground">{{ step.text }}</p>
+          </li>
+        </ol>
       </section>
-      <section id="how" class="flow wrap"><p class="eyebrow">The handoff / 02</p><h2>Two roles.<br>One clearer picture.</h2><div class="steps"><article><span class="number">01</span><h3>Patients build their profile.</h3><p>Maintain personal and nutrition-related information in one place, ready for review.</p></article><article><span class="number coral">02</span><h3>Dietitians connect the details.</h3><p>Review assigned patient information read-only and enter values manually in the nutrition calculator.</p></article></div></section>
-      <section id="next" class="next wrap"><div class="future-mark" aria-hidden="true">✳</div><div><p class="eyebrow">Coming next / 03</p><h2>From a clearer picture to a plan.</h2><p>AI meal planning, AI recommendations and FHIR integration are upcoming, not live features.</p></div></section>
-      <section class="closing wrap"><p class="eyebrow">Your starting point / 04</p><h2>Make room for<br>better-informed planning.</h2><a class="cta" href="/register">Get Started <span aria-hidden="true">↗</span></a><a class="secondary" href="/login">Already have an account? Log In</a></section>
-    </main><footer class="wrap">NutriSolve · Academic prototype</footer>
+
+      <!-- Allergy check: not built yet -->
+      <section id="allergies" class="scroll-mt-4 bg-[#E8F2F0] py-20">
+        <div class="mx-auto max-w-[1160px] px-6">
+          <h2 class="text-[34px] leading-tight font-semibold tracking-tight">
+            Try the allergy check
+            <span :class="tag" class="text-sm">Coming soon</span>
+          </h2>
+          <p class="mt-3 max-w-[60ch] text-lg text-[#41605D]">
+            Pick what a patient can’t eat. Unsafe meals will be marked, and NutriSolve will look for a safe one to replace each.
+          </p>
+          <p class="mt-6 max-w-[60ch] rounded-xl bg-white p-4 text-[15px] text-foreground">
+            <span class="font-semibold">Example:</span> for a patient allergic to milk, a meal with yogurt would be marked unsafe.
+          </p>
+        </div>
+      </section>
+
+      <!-- Patient view: not built yet -->
+      <section id="patients" class="mx-auto grid max-w-[1160px] scroll-mt-4 gap-12 px-6 py-20 md:grid-cols-[360px_1fr] md:items-center">
+        <div class="mx-auto w-full max-w-[340px] rounded-[40px] bg-[#17302F] p-3">
+          <div class="rounded-[30px] bg-[#F0F5F4] p-4">
+            <p class="text-xl font-semibold">{{ sampleDayName }}</p>
+            <p class="text-sm text-muted-foreground">{{ sampleDayKcal }} kcal, sample day</p>
+            <ul class="mt-3 grid gap-2">
+              <li v-for="(meal, slot) in sampleDay" :key="slotNames[slot]" class="flex items-center gap-3 overflow-hidden rounded-xl border border-border bg-white">
+                <img :src="meal.img" :alt="meal.name" loading="lazy" class="h-20 w-24 flex-none object-cover" />
+                <span class="pr-3 text-sm">
+                  <span class="block text-muted-foreground">{{ slotNames[slot] }}</span>
+                  <span class="font-semibold">{{ meal.name }}</span>
+                </span>
+              </li>
+            </ul>
+          </div>
+        </div>
+        <div>
+          <h2 class="text-[34px] leading-tight font-semibold tracking-tight">Patients open one page and know what to eat</h2>
+          <span :class="tag" class="mt-3 inline-block text-sm">Coming soon</span>
+          <p class="mt-4 max-w-[50ch] text-lg text-muted-foreground">
+            Planned: each patient sees their meals for the day on their phone, with any allergy warnings. This is not live yet.
+          </p>
+        </div>
+      </section>
+
+      <!-- About -->
+      <section id="about" class="scroll-mt-4 bg-[#E8F2F0] py-20">
+        <div class="mx-auto max-w-[1160px] px-6">
+          <h2 class="text-[34px] leading-tight font-semibold tracking-tight">About NutriSolve</h2>
+          <p class="mt-4 max-w-[68ch] text-lg text-[#41605D]">
+            NutriSolve is a final year project at the University of Management and Technology. It helps dietitians spend less time
+            writing plans and more time with patients. A dietitian approves every plan. NutriSolve doesn’t diagnose, prescribe or
+            replace medical advice.
+          </p>
+        </div>
+      </section>
+
+      <!-- Closing -->
+      <section class="bg-sidebar py-20 text-center text-white">
+        <div class="mx-auto flex max-w-[1160px] flex-col items-center gap-6 px-6">
+          <h2 class="text-[34px] leading-tight font-semibold tracking-tight">Start with the patient records</h2>
+          <div class="flex flex-wrap justify-center gap-3">
+            <a href="/login" :class="outlineLink">Sign in</a>
+            <a href="/register" :class="primaryLink">Create a patient account</a>
+          </div>
+        </div>
+      </section>
+
+      <!-- Photo credits -->
+      <section id="photo-credits" class="scroll-mt-4 mx-auto max-w-[1160px] px-6 py-16">
+        <h2 class="text-[22px] font-semibold">Photo credits</h2>
+        <p class="mt-2 text-sm text-muted-foreground">
+          Photos from Flickr under CC BY 2.0, cropped. Several show a similar dish rather than the exact meal named.
+        </p>
+        <ul class="mt-4 grid gap-2 text-sm sm:grid-cols-2">
+          <li v-for="credit in photoCredits" :key="credit.source">
+            <a :href="credit.source" target="_blank" rel="noopener noreferrer" class="font-medium text-primary underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring">{{ credit.title }}</a>
+            <span class="text-muted-foreground"> by {{ credit.author }}, CC BY 2.0</span>
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="border-t border-border">
+      <div class="mx-auto flex max-w-[1160px] flex-wrap items-center gap-4 px-6 py-6 text-sm text-muted-foreground">
+        <span class="flex items-center gap-2 font-semibold text-foreground">
+          <AppLogo class="size-6" />
+          NutriSolve
+        </span>
+        <span class="flex-1">Academic prototype. Not ready for clinical use.</span>
+        <a href="#photo-credits" class="text-primary underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring" @click="goTo($event, 'photo-credits')">Photo credits</a>
+      </div>
+    </footer>
   </div>
 </template>
-<style scoped>
-.landing{background:#f7f5eb;color:#183b2c;font-family:system-ui,sans-serif;line-height:1.5;min-height:100vh}.landing *{box-sizing:border-box}.wrap{max-width:1280px;margin:auto;padding-inline:clamp(20px,5vw,64px)}.mast{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-block:18px;border-bottom:1px solid #c9d0bd}.brand{font-weight:850;font-size:25px;letter-spacing:-1px}.brand span{color:#47783d}a{color:inherit;text-decoration:none}nav{display:flex;gap:clamp(12px,3vw,32px);flex-wrap:wrap;font-size:14px}button{font:inherit;color:inherit;cursor:pointer}a:focus-visible,button:focus-visible{outline:3px solid #a44932;outline-offset:4px}a:hover{text-decoration:underline}.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);align-items:center;gap:clamp(24px,4vw,56px);padding-block:32px 40px}.eyebrow{text-transform:uppercase;letter-spacing:.14em;font-size:12px;font-weight:750;color:#477044}h1,h2,h3,p{margin:0}h1,h2{line-height:1.08;letter-spacing:-.045em;font-weight:750}h1{font-size:clamp(38px,4.5vw,62px);margin:18px 0}h2{font-size:clamp(32px,4.5vw,60px);margin:18px 0}.lead{font-size:clamp(17px,1.6vw,21px);max-width:480px}.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px}.cta,.outline{display:inline-flex;align-items:center;justify-content:center;gap:18px;padding:12px 20px;border-radius:5px;font-weight:700;border:1px solid #183b2c;min-height:46px}.cta{background:#183b2c;color:white}.outline{background:transparent}.cta:hover{background:#315b3c}.preview{min-width:0;background:#fffdf6;border:1px solid #b9c8b1;border-radius:14px;padding:clamp(12px,2vw,22px);box-shadow:0 12px 30px #183b2c0d}.preview-top,.identity,.preview-bottom,.macro>div:first-child{display:flex;align-items:center;justify-content:space-between;gap:8px}.preview-top{font-size:10px;font-weight:750;letter-spacing:.09em}.badge,.role{background:#e5ead7;border-radius:20px;padding:5px 9px;font-size:11px;letter-spacing:0}.step-track{height:4px;background:#e5ead7;margin:14px 0 8px;border-radius:4px}.step-track span{display:block;width:33.333%;height:100%;background:#47783d;border-radius:4px;transition:transform .35s ease}.selectors{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.selectors button{background:transparent;border:1px solid transparent;border-radius:6px;text-align:left;padding:7px 6px;font-size:12px;line-height:1.3;min-height:54px}.selectors button span{display:block;font-weight:750;color:#477044}.selectors button[aria-pressed=true]{background:#e5ead7;border-color:#a7b59d}.identity{justify-content:flex-start;margin:14px 0 10px}.avatar{background:#dce86e;border-radius:50%;width:38px;height:38px;display:grid;place-items:center;font-weight:750;flex:none}.identity small,.energy small{display:block;font-size:11px}.role{margin-left:auto;text-align:center}.panel{min-height:244px}.panel h2{font-size:22px;margin:8px 0;letter-spacing:-.025em}.note{font-size:12px;color:#49604e}.fields{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}.fields div{background:#f2f3e9;padding:8px;border-radius:5px;min-width:0}.fields dt{font-size:11px;color:#49604e}.fields dd{margin:0;font-size:13px;font-weight:650;overflow-wrap:anywhere}.energy{margin:8px 0;font-size:13px}.energy strong{font-size:30px;line-height:1}.macro{margin:7px 0;font-size:12px}.bar{height:7px;background:#e5ead7;border-radius:5px;position:relative;margin-top:3px}.bar span{position:absolute;height:100%;background:#47783d;border-radius:5px;transform-origin:left}.macro:nth-of-type(3) .bar span{background:#b15e43}.preview-bottom{border-top:1px solid #d5ddce;padding-top:10px}.preview-bottom small{font-size:10px}.next-button{border:0;background:#e5ead7;border-radius:5px;padding:8px 12px;min-height:40px;white-space:nowrap;font-weight:700}.flow{padding-block:65px;border-top:1px solid #c9d0bd}.steps{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:30px}.steps article{border-top:1px solid #a7b59d;padding-top:22px}.number{display:inline-block;background:#dce86e;padding:8px 14px;border-radius:50%;font-weight:700}.coral{background:#f0b49e}h3{font-size:25px;margin:18px 0 8px}.next{display:grid;grid-template-columns:1fr 2fr;gap:40px;align-items:center;background:#e5ead7;padding-block:65px}.future-mark{font-size:clamp(80px,15vw,180px);text-align:center;color:#47783d;line-height:1}.closing{text-align:center;padding-block:80px}.secondary{display:block;margin-top:20px;font-size:14px}footer{border-top:1px solid #c9d0bd;padding-block:24px;font-size:13px}@media(max-width:760px){.hero,.steps,.next{grid-template-columns:1fr}.mast{flex-wrap:wrap}.hero{padding-block:28px}.flow,.next,.closing{padding-block:48px}}@media(prefers-reduced-motion:no-preference){.handoff-enter-active,.handoff-leave-active{transition:opacity .15s,transform .15s}.handoff-enter-from{opacity:0;transform:translateX(7px)}.handoff-leave-to{opacity:0;transform:translateX(-7px)}.grow{animation:grow .6s ease-out both}@keyframes grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}}@media(prefers-reduced-motion:reduce){.step-track span{transition:none}}
-</style>

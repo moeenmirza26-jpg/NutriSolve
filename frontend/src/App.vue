@@ -744,7 +744,7 @@ function logout() {
       @password="selectSection('password')"
       @signout="logout"
     >
-      <p v-if="backendStatus === 'Backend unavailable'" class="mb-4 rounded-lg border border-[#F0C5C0] bg-destructive-soft px-3 py-2 text-sm text-destructive" role="alert">
+      <p v-if="backendStatus === 'Backend unavailable'" class="mb-4 rounded-lg border border-destructive/30 bg-destructive-soft px-3 py-2 text-sm text-destructive" role="alert">
         The backend is unavailable. Some information may not load.
       </p>
 
@@ -846,9 +846,7 @@ function logout() {
 /* Styles for the Patients, Calculator and My profile content. Colours come from the theme tokens in main.css. */
 h2 { margin: 0 0 6px; color: var(--foreground); font-size: 22px; font-weight: 600; }
 h3 { margin: 0 0 8px; color: var(--foreground); font-size: 15px; font-weight: 600; }
-.subtitle { color: var(--muted-foreground); margin: 0 0 20px; }
 small { color: var(--muted-foreground); display: block; margin-top: 6px; }
-.field { margin-bottom: 16px; }
 label { display: block; margin-bottom: 6px; color: var(--foreground); font-weight: 500; }
 input, select, textarea {
   display: block; box-sizing: border-box; width: 100%; padding: 10px 12px;
@@ -857,32 +855,5 @@ input, select, textarea {
 }
 textarea { resize: vertical; }
 input:focus, select:focus, textarea:focus { border-color: var(--ring); outline: 2px solid var(--accent); outline-offset: 0; }
-.primary-button {
-  width: 100%; border: 0; border-radius: 8px; background: var(--primary); color: var(--primary-foreground);
-  padding: 11px 18px; font: inherit; font-weight: 600; cursor: pointer;
-}
-.primary-button:disabled { opacity: 0.65; cursor: wait; }
-.save-profile { width: auto; }
-.secondary-button {
-  border: 1px solid var(--input); border-radius: 8px; padding: 11px 18px; background: #fff;
-  color: var(--primary); font: inherit; font-weight: 600; cursor: pointer;
-}
-.secondary-button:disabled { opacity: 0.6; cursor: wait; }
-.error { color: var(--destructive); }
-.success { color: var(--primary); }
-.info-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; overflow-wrap: anywhere; }
-.account-summary { margin-bottom: 20px; }
-.temp-password { font-size: 18px; letter-spacing: 1px; background: var(--muted); padding: 8px 12px; border-radius: 8px; display: inline-block; }
-.patient-form { margin-top: 18px; }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
-.form-actions { display: flex; gap: 12px; flex-wrap: wrap; }
-.patient-list { display: grid; gap: 12px; margin-top: 18px; }
-.patient-list-item { display: flex; justify-content: space-between; gap: 16px; align-items: center; }
-.patient-list-item h3 { margin-bottom: 10px; }
-.patient-detail { margin-top: 20px; }
-.empty-state { margin-top: 18px; color: var(--muted-foreground); }
-@media (max-width: 700px) {
-  .form-grid { grid-template-columns: 1fr; }
-  .patient-list-item { flex-direction: column; align-items: stretch; }
-}
+
 </style>
