@@ -2,6 +2,14 @@
 import { computed, onMounted, ref } from 'vue'
 import LandingPage from './components/LandingPage.vue'
 import AuthPage from './components/AuthPage.vue'
+import AppShell from './components/AppShell.vue'
+import HomePage from './components/HomePage.vue'
+import PasswordPage from './components/PasswordPage.vue'
+import EmptyState from './components/EmptyState.vue'
+import DateOfBirthPicker from './components/DateOfBirthPicker.vue'
+import ActivityLevelSelect from './components/ActivityLevelSelect.vue'
+import NoneOrTextField from './components/NoneOrTextField.vue'
+import { House, Users, Calculator, CalendarDays, BookOpen, UserRound } from '@lucide/vue'
 import { validateAuth, authError, passwordHint, newPasswordError } from './authValidation.js'
 
 // NutriSolve Sprint 1: authentication UI and role-aware navigation prototype.
@@ -61,7 +69,9 @@ const patientProfile = ref({
   activity_level: '',
   dietary_goal: '',
   allergies: '',
+  allergies_none: false,
   medical_conditions: '',
+  medical_conditions_none: false,
 })
 const profileLoading = ref(false)
 const profileSaving = ref(false)
@@ -119,7 +129,7 @@ function profileFor(patientId) {
 function emptyProfileForm() {
   return {
     date_of_birth: '', height_cm: '', weight_kg: '',
-    activity_level: '', dietary_goal: '', allergies: '', medical_conditions: '',
+    activity_level: '', dietary_goal: '', allergies: '', allergies_none: false, medical_conditions: '', medical_conditions_none: false,
   }
 }
 
@@ -170,8 +180,7 @@ function openEditProfile() {
       weight_kg: p.weight_kg == null ? '' : String(p.weight_kg),
       activity_level: p.activity_level ?? '',
       dietary_goal: p.dietary_goal ?? '',
-      allergies: p.allergies ?? '',
-      medical_conditions: p.medical_conditions ?? '',
+      ...profileAnswers(p.allergies, p.medical_conditions),
     },
   }
   editorError.value = ''
@@ -314,7 +323,7 @@ async function viewAssignedPatient(patientId) {
 function clearPatientProfile() {
   patientProfile.value = {
     date_of_birth: '', height_cm: '', weight_kg: '',
-    activity_level: '', dietary_goal: '', allergies: '', medical_conditions: '',
+    activity_level: '', dietary_goal: '', allergies: '', allergies_none: false, medical_conditions: '', medical_conditions_none: false,
   }
   profileError.value = ''
   profileNotice.value = ''
@@ -327,8 +336,7 @@ function mapPatientProfile(value) {
     weight_kg: value.weight_kg == null ? '' : String(value.weight_kg),
     activity_level: value.activity_level ?? '',
     dietary_goal: value.dietary_goal ?? '',
-    allergies: value.allergies ?? '',
-    medical_conditions: value.medical_conditions ?? '',
+    ...profileAnswers(value.allergies, value.medical_conditions),
   }
 }
 
@@ -359,21 +367,52 @@ async function loadPatientProfile() {
   }
 }
 
-// KAN-44: required profile fields. Allergies and medical conditions must be answered (enter "None").
+// KAN-44: required profile fields. Allergies and medical conditions need an answer:
+// either text, or the "No known" box, which saves "None".
 const PROFILE_REQUIRED_FIELDS = [
   ['date_of_birth', 'date of birth'],
   ['height_cm', 'height'],
   ['weight_kg', 'weight'],
   ['activity_level', 'activity level'],
   ['dietary_goal', 'dietary goal'],
-  ['allergies', 'allergies (enter None if none)'],
-  ['medical_conditions', 'medical conditions (enter None if none)'],
 ]
 
+// A saved "None" loads as the box being ticked, with an empty text box.
+function answerFields(value) {
+  const saved = String(value ?? '')
+  const none = saved.trim().toLowerCase() === 'none'
+  return { text: none ? '' : saved, none }
+}
+
+function profileAnswers(allergies, conditions) {
+  const a = answerFields(allergies)
+  const c = answerFields(conditions)
+  return {
+    allergies: a.text,
+    allergies_none: a.none,
+    medical_conditions: c.text,
+    medical_conditions_none: c.none,
+  }
+}
+
+function answerErrors(p) {
+  const missing = []
+  if (!p.allergies_none && String(p.allergies ?? '').trim() === '') {
+    missing.push('allergies (fill in or tick "No known allergies")')
+  }
+  if (!p.medical_conditions_none && String(p.medical_conditions ?? '').trim() === '') {
+    missing.push('medical conditions (fill in or tick "No known medical conditions")')
+  }
+  return missing
+}
+
 function requiredProfileError(p) {
-  const missing = PROFILE_REQUIRED_FIELDS
-    .filter(([key]) => String(p[key] ?? '').trim() === '')
-    .map(([, label]) => label)
+  const missing = [
+    ...PROFILE_REQUIRED_FIELDS
+      .filter(([key]) => String(p[key] ?? '').trim() === '')
+      .map(([, label]) => label),
+    ...answerErrors(p),
+  ]
   return missing.length ? `Complete the required fields: ${missing.join(', ')}.` : ''
 }
 
@@ -384,8 +423,8 @@ function profileFormToPayload(p) {
     weight_kg: p.weight_kg === '' ? null : Number(p.weight_kg),
     activity_level: p.activity_level || null,
     dietary_goal: p.dietary_goal || null,
-    allergies: p.allergies.trim(),
-    medical_conditions: p.medical_conditions.trim(),
+    allergies: p.allergies_none ? 'None' : p.allergies.trim(),
+    medical_conditions: p.medical_conditions_none ? 'None' : p.medical_conditions.trim(),
   }
 }
 
@@ -474,45 +513,51 @@ async function submitChangePassword() {
   }
 }
 
+// Navigation for each role. The ids are the section ids that selectSection uses.
 const roleNavigation = computed(() => {
   switch (user.value?.role) {
     case 'dietitian':
       return [
-        { id: 'overview', label: 'Dashboard' },
-        { id: 'patients', label: 'Patient Management' },
-        { id: 'nutrition', label: 'Nutrition Calculator' },
-        { id: 'plans', label: 'Meal Plan Reviews' },
+        { id: 'overview', label: 'Home', icon: House },
+        { id: 'patients', label: 'Patients', icon: Users },
+        { id: 'nutrition', label: 'Calculator', icon: Calculator },
+        { id: 'plans', label: 'Meal plans', icon: CalendarDays },
       ]
     case 'admin':
       return [
-        { id: 'overview', label: 'Dashboard' },
-        { id: 'users', label: 'User Management' },
-        { id: 'recipes', label: 'Recipe Management' },
+        { id: 'overview', label: 'Home', icon: House },
+        { id: 'users', label: 'People', icon: Users },
+        { id: 'recipes', label: 'Recipes', icon: BookOpen },
       ]
     default:
       return [
-        { id: 'overview', label: 'Dashboard' },
-        { id: 'profile', label: 'My Profile' },
-        { id: 'myplans', label: 'My Meal Plans' },
+        { id: 'overview', label: 'Home', icon: House },
+        { id: 'myplans', label: 'My plan', icon: CalendarDays },
+        { id: 'profile', label: 'My profile', icon: UserRound },
       ]
   }
 })
 
-const navigationItems = computed(() => [
-  ...roleNavigation.value,
-  { id: 'password', label: 'Change Password' },
-])
+const roleLabel = computed(() => {
+  switch (user.value?.role) {
+    case 'dietitian':
+      return 'Dietitian'
+    case 'admin':
+      return 'Administrator'
+    default:
+      return 'Patient'
+  }
+})
 
-const sectionDescriptions = {
-  plans: 'Dietitian meal plan reviews are planned for a later sprint.',
-  users: 'Administrator user management is planned for a later sprint.',
-  recipes: 'Recipe management is planned for a later sprint.',
-  myplans: 'Approved meal plans will appear here when implemented.',
+// Sections that are not built yet. Each one shows EmptyState.
+const emptyStates = {
+  plans: { icon: CalendarDays, title: 'Meal plans', text: 'Meal plans waiting for your review will appear here.' },
+  myplans: { icon: CalendarDays, title: 'My plan', text: 'Your meal plan will appear here once your dietitian approves it.' },
+  users: { icon: Users, title: 'People', text: 'Accounts and their roles will appear here.' },
+  recipes: { icon: BookOpen, title: 'Recipes', text: 'Recipes will appear here.' },
 }
-
-const activeLabel = computed(() =>
-  navigationItems.value.find((item) => item.id === activeSection.value)?.label ?? 'Dashboard'
-)
+const fallbackEmptyState = { icon: House, title: 'Nothing here yet', text: 'Choose a section from the menu.' }
+const emptyState = computed(() => emptyStates[activeSection.value] ?? fallbackEmptyState)
 
 onMounted(async () => {
   try {
@@ -640,102 +685,45 @@ function logout() {
     @switch-mode="switchMode"
     @home="goHome"
   />
-  <div v-else class="page">
-    <div class="card" :class="{ 'dashboard-card': user }">
-      <div class="logo">
-        <h1>NutriSolve</h1>
-        <p>AI-Based Personalized Meal Planning System</p>
-      </div>
+  <div v-else>
+    <AppShell
+      :nav-items="roleNavigation"
+      :active-section="activeSection"
+      :must-change-password="user.must_change_password"
+      :user-name="user.full_name"
+      :user-role="roleLabel"
+      @navigate="selectSection"
+      @password="selectSection('password')"
+      @signout="logout"
+    >
+      <p v-if="backendStatus === 'Backend unavailable'" class="mb-4 rounded-lg border border-[#F0C5C0] bg-destructive-soft px-3 py-2 text-sm text-destructive" role="alert">
+        The backend is unavailable. Some information may not load.
+      </p>
 
-
-      <div class="dashboard">
-        <header class="dashboard-header">
-          <div>
-            <h2>NutriSolve Dashboard</h2>
-            <p>Welcome, {{ user.full_name }}</p>
-          </div>
-          <button class="logout-button" type="button" @click="logout">Log Out</button>
-        </header>
-
-        <div class="dashboard-layout">
-          <nav v-if="!user.must_change_password" class="sidebar" aria-label="Dashboard navigation">
-            <h3>Navigation</h3>
-            <button
-              v-for="item in navigationItems"
-              :key="item.id"
-              class="nav-item"
-              :class="{ active: activeSection === item.id }"
-              :aria-current="activeSection === item.id ? 'page' : undefined"
-              type="button"
-              @click="selectSection(item.id)"
-            >
-              {{ item.label }}
-            </button>
-          </nav>
-
-          <main class="dashboard-content">
-            <div v-if="user.must_change_password || activeSection === 'password'">
-              <h2>{{ user.must_change_password ? 'Set a new password to continue' : 'Change Password' }}</h2>
-              <p class="subtitle">
-                {{ user.must_change_password
-                  ? 'Your dietitian created this account with a temporary password. Choose your own password before you continue.'
-                  : 'Choose a new password. Your current password is required.' }}
-              </p>
-              <form class="patient-form" @submit.prevent="submitChangePassword">
-                <div class="field">
-                  <label for="current-password-change">Current password</label>
-                  <input id="current-password-change" v-model="passwordForm.current" type="password" autocomplete="current-password" required />
-                </div>
-                <div class="field">
-                  <label for="new-password-change">New password</label>
-                  <input id="new-password-change" v-model="passwordForm.next" type="password" autocomplete="new-password" minlength="8" required />
-                  <small>{{ passwordHint }}</small>
-                </div>
-                <div class="field">
-                  <label for="confirm-password-change">Confirm new password</label>
-                  <input id="confirm-password-change" v-model="passwordForm.confirm" type="password" autocomplete="new-password" required />
-                </div>
-                <p v-if="passwordError" class="error" role="alert">{{ passwordError }}</p>
-                <p v-if="passwordNotice" class="success" role="status">{{ passwordNotice }}</p>
-                <button class="primary-button save-profile" type="submit" :disabled="passwordSaving">
-                  {{ passwordSaving ? 'Saving...' : 'Save New Password' }}
-                </button>
-              </form>
-            </div>
-            <div v-else-if="activeSection === 'overview'">
-              <h2>
-                {{ user.role === 'dietitian' ? 'Dietitian Overview' : user.role === 'admin' ? 'Administrator Overview' : 'Patient Overview' }}
-              </h2>
-              <p class="subtitle">Welcome to your NutriSolve workspace.</p>
-              <div class="info-grid">
-                <section class="info-card">
-                  <h3>Account Information</h3>
-                  <p><strong>Name:</strong> {{ user.full_name }}</p>
-                  <p><strong>Email:</strong> {{ user.email }}</p>
-                  <p><strong>Role:</strong> {{ user.role }}</p>
-                  <p v-if="user.patient_number"><strong>Patient number:</strong> #{{ user.patient_number }}</p>
-                </section>
-                <section class="info-card">
-                  <h3>System Status</h3>
-                  <p>{{ backendStatus }}</p>
-                  <p>Authentication successful</p>
-                </section>
-                <section v-if="user.role === 'dietitian'" class="info-card">
-                  <h3>Assigned Patients</h3>
-                  <p v-if="rosterLoading" role="status">Loading patients...</p>
-                  <p v-else-if="rosterError" class="error" role="alert">{{ rosterError }}</p>
-                  <template v-else>
-                    <p><strong>Count:</strong> {{ roster.length }}</p>
-                    <ul v-if="roster.length">
-                      <li v-for="item in roster" :key="item.patient_id">
-                        {{ item.full_name }} (Patient #{{ item.patient_number }})<span v-if="!item.has_profile" class="subtitle"> - no profile yet</span>
-                      </li>
-                    </ul>
-                    <p v-else class="empty-state">No assigned patients yet.</p>
-                  </template>
-                </section>
-              </div>
-            </div>
+      <PasswordPage
+        v-if="user.must_change_password || activeSection === 'password'"
+        :forced="user.must_change_password"
+        :current="passwordForm.current"
+        :next="passwordForm.next"
+        :confirm="passwordForm.confirm"
+        :error="passwordError"
+        :notice="passwordNotice"
+        :saving="passwordSaving"
+        @update:current="passwordForm.current = $event"
+        @update:next="passwordForm.next = $event"
+        @update:confirm="passwordForm.confirm = $event"
+        @submit="submitChangePassword"
+      />
+      <HomePage
+        v-else-if="activeSection === 'overview'"
+        :role="user.role"
+        :user-name="user.full_name"
+        :roster="roster"
+        :roster-loading="rosterLoading"
+        :roster-error="rosterError"
+        @open-patients="selectSection('patients')"
+        @open-profile="selectSection('profile')"
+      />
             <div v-else-if="activeSection === 'patients' && user.role === 'dietitian'">
               <h2>Assigned Patients</h2>
               <p class="subtitle">Profiles for patients explicitly assigned to your dietitian account. Synthetic data only.</p>
@@ -775,7 +763,7 @@ function logout() {
                   <div class="form-grid">
                     <div class="field">
                       <label for="editor-birth-date">Date of Birth</label>
-                      <input id="editor-birth-date" v-model="editor.form.date_of_birth" type="date" min="1900-01-01" :max="new Date().toISOString().slice(0, 10)" required />
+                      <DateOfBirthPicker id="editor-birth-date" v-model="editor.form.date_of_birth" />
                     </div>
                     <div class="field">
                       <label for="editor-height">Height (cm)</label>
@@ -787,14 +775,7 @@ function logout() {
                     </div>
                     <div class="field">
                       <label for="editor-activity">Activity Level</label>
-                      <select id="editor-activity" v-model="editor.form.activity_level" required>
-                        <option value="">Select activity level</option>
-                        <option value="sedentary">Sedentary</option>
-                        <option value="light">Light</option>
-                        <option value="moderate">Moderate</option>
-                        <option value="active">Active</option>
-                        <option value="very_active">Very active</option>
-                      </select>
+                      <ActivityLevelSelect id="editor-activity" :modelValue="editor.form.activity_level" @update:modelValue="editor.form.activity_level = $event" />
                     </div>
                     <div class="field">
                       <label for="editor-goal">Dietary Goal</label>
@@ -808,12 +789,28 @@ function logout() {
                     </div>
                   </div>
                   <div class="field">
-                    <label for="editor-allergies">Allergies (synthetic test data)</label>
-                    <textarea id="editor-allergies" v-model="editor.form.allergies" rows="3" maxlength="2000" placeholder="Enter None if there are none" required></textarea>
+                    <NoneOrTextField
+                      id="editor-allergies"
+                      label="Allergies (synthetic test data)"
+                      checkboxLabel="No known allergies"
+                      helper="List them, or tick the box if there are none."
+                      :textValue="editor.form.allergies"
+                      :noneValue="editor.form.allergies_none"
+                      @update:textValue="editor.form.allergies = $event"
+                      @update:noneValue="editor.form.allergies_none = $event"
+                    />
                   </div>
                   <div class="field">
-                    <label for="editor-conditions">Medical Conditions (synthetic test data)</label>
-                    <textarea id="editor-conditions" v-model="editor.form.medical_conditions" rows="3" maxlength="2000" placeholder="Enter None if there are none" required></textarea>
+                    <NoneOrTextField
+                      id="editor-conditions"
+                      label="Medical Conditions (synthetic test data)"
+                      checkboxLabel="No known medical conditions"
+                      helper="Describe them, or tick the box if there are none."
+                      :textValue="editor.form.medical_conditions"
+                      :noneValue="editor.form.medical_conditions_none"
+                      @update:textValue="editor.form.medical_conditions = $event"
+                      @update:noneValue="editor.form.medical_conditions_none = $event"
+                    />
                   </div>
                   <p v-if="editorError" class="error" role="alert">{{ editorError }}</p>
                   <div class="form-actions">
@@ -836,7 +833,7 @@ function logout() {
                     <p class="subtitle">Patient #{{ item.patient_number }}</p>
                     <template v-if="item.has_profile">
                       <p><strong>Dietary goal:</strong> {{ profileFor(item.patient_id)?.dietary_goal || 'Not provided' }}</p>
-                      <p><strong>Meal plans:</strong> Not yet available (planned for a later sprint).</p>
+                      <p><strong>Meal plans:</strong> Not available yet.</p>
                     </template>
                     <p v-else><strong>Profile:</strong> No profile yet.</p>
                   </div>
@@ -859,9 +856,9 @@ function logout() {
                 <p><strong>Weight (kg):</strong> {{ selectedPatient.weight_kg ?? 'Not provided' }}</p>
                 <p><strong>Activity level:</strong> {{ selectedPatient.activity_level || 'Not provided' }}</p>
                 <p><strong>Dietary goal:</strong> {{ selectedPatient.dietary_goal || 'Not provided' }}</p>
-                <p><strong>Allergies:</strong> {{ selectedPatient.allergies || 'Not provided' }}</p>
-                <p><strong>Medical conditions:</strong> {{ selectedPatient.medical_conditions || 'Not provided' }}</p>
-                <p><strong>Meal plans:</strong> Not yet available (planned for a later sprint).</p>
+                <p><strong>Allergies:</strong> {{ selectedPatient.allergies || 'None recorded' }}</p>
+                <p><strong>Medical conditions:</strong> {{ selectedPatient.medical_conditions || 'None recorded' }}</p>
+                <p><strong>Meal plans:</strong> Not available yet.</p>
                 <div class="form-actions">
                   <button class="primary-button save-profile" type="button" :disabled="editorSaving" @click="openEditProfile">Edit Profile</button>
                   <button class="secondary-button" type="button" @click="selectedPatient = null">Close details</button>
@@ -924,7 +921,7 @@ function logout() {
                 <div class="form-grid">
                   <div class="field">
                     <label for="birth-date">Date of Birth</label>
-                    <input id="birth-date" required v-model="patientProfile.date_of_birth" type="date" min="1900-01-01" :max="new Date().toISOString().slice(0, 10)" />
+                    <DateOfBirthPicker id="birth-date" v-model="patientProfile.date_of_birth" />
                   </div>
                   <div class="field">
                     <label for="height">Height (cm)</label>
@@ -936,14 +933,7 @@ function logout() {
                   </div>
                   <div class="field">
                     <label for="activity">Activity Level</label>
-                    <select id="activity" required v-model="patientProfile.activity_level">
-                      <option value="">Select activity level</option>
-                      <option value="sedentary">Sedentary</option>
-                      <option value="light">Light</option>
-                      <option value="moderate">Moderate</option>
-                      <option value="active">Active</option>
-                      <option value="very_active">Very active</option>
-                    </select>
+                    <ActivityLevelSelect id="activity" :modelValue="patientProfile.activity_level" @update:modelValue="patientProfile.activity_level = $event" />
                   </div>
                   <div class="field">
                     <label for="goal">Dietary Goal</label>
@@ -957,12 +947,28 @@ function logout() {
                   </div>
                 </div>
                 <div class="field">
-                  <label for="allergies">Allergies (synthetic test data)</label>
-                  <textarea id="allergies" required v-model="patientProfile.allergies" rows="3" maxlength="2000" placeholder="Enter None if there are none"></textarea>
+                  <NoneOrTextField
+                    id="allergies"
+                    label="Allergies (synthetic test data)"
+                    checkboxLabel="No known allergies"
+                    helper="List them, or tick the box if there are none."
+                    :textValue="patientProfile.allergies"
+                    :noneValue="patientProfile.allergies_none"
+                    @update:textValue="patientProfile.allergies = $event"
+                    @update:noneValue="patientProfile.allergies_none = $event"
+                  />
                 </div>
                 <div class="field">
-                  <label for="medical-conditions">Medical Conditions (synthetic test data)</label>
-                  <textarea id="medical-conditions" required v-model="patientProfile.medical_conditions" rows="3" maxlength="2000" placeholder="Enter None if there are none"></textarea>
+                  <NoneOrTextField
+                    id="medical-conditions"
+                    label="Medical Conditions (synthetic test data)"
+                    checkboxLabel="No known medical conditions"
+                    helper="Describe them, or tick the box if there are none."
+                    :textValue="patientProfile.medical_conditions"
+                    :noneValue="patientProfile.medical_conditions_none"
+                    @update:textValue="patientProfile.medical_conditions = $event"
+                    @update:noneValue="patientProfile.medical_conditions_none = $event"
+                  />
                 </div>
                 <div class="form-actions">
                   <button class="primary-button save-profile" type="submit" :disabled="profileSaving || profileLoading">
@@ -974,145 +980,52 @@ function logout() {
                 </div>
               </form>
             </div>
-            <div v-else>
-              <h2>{{ activeLabel }}</h2>
-              <section class="info-card">
-                <p>{{ sectionDescriptions[activeSection] ?? 'This feature is not yet implemented.' }}</p>
-              </section>
-            </div>
-          </main>
-        </div>
-      </div>
-
-      <p class="status" role="status">{{ backendStatus }}</p>
-    </div>
+      <EmptyState v-else :icon="emptyState.icon" :title="emptyState.title" :text="emptyState.text" />
+    </AppShell>
   </div>
 </template>
 
 <style scoped>
-.page {
-  min-height: 100vh;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  box-sizing: border-box;
-  padding: 24px;
-  background: #edf6f0;
-  color: #243b30;
-  font-family: Arial, sans-serif;
-}
-.card {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 420px;
-  padding: 34px;
-  background: white;
-  border-radius: 16px;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
-}
-.dashboard-card { max-width: 1080px; }
-.logo { text-align: center; margin-bottom: 28px; }
-.logo h1 { color: #146c43; font-size: 34px; margin: 0 0 8px; }
-.logo p { color: #666; font-size: 14px; margin: 0; }
-h2 { margin-top: 0; color: #243b30; }
-.subtitle { color: #666; margin-bottom: 24px; }
-.field { margin-bottom: 18px; }
-label { display: block; margin-bottom: 8px; font-weight: 600; }
-input {
-  box-sizing: border-box;
-  display: block;
-  width: 100%;
-  padding: 12px;
-  border: 1px solid #ccc;
-  border-radius: 8px;
-  font: inherit;
-}
-input:focus { border-color: #146c43; outline: 2px solid #d0e8d8; }
-small { color: #666; display: block; margin-top: 6px; }
-.primary-button, .logout-button {
-  border: 0;
-  border-radius: 8px;
-  background: #146c43;
-  color: white;
-  padding: 12px 18px;
-  cursor: pointer;
-  font: inherit;
-}
-.primary-button { width: 100%; }
-.primary-button:disabled { opacity: 0.65; cursor: wait; }
-.switch { text-align: center; margin-top: 22px; }
-.text-button {
-  border: 0;
-  background: transparent;
-  color: #146c43;
-  font: inherit;
-  font-weight: 700;
-  cursor: pointer;
-}
-.error { color: #b71c1c; }
-.success { color: #146c43; }
-.status { font-size: 12px; color: #666; text-align: center; margin: 26px 0 0; }
-.dashboard-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid #e4e9e5;
-}
-.dashboard-header p { color: #666; margin: 0; }
-.dashboard-layout {
-  display: grid;
-  grid-template-columns: 225px minmax(0, 1fr);
-  gap: 24px;
-  margin-top: 24px;
-}
-.sidebar { background: #edf6f0; padding: 18px; border-radius: 12px; }
-.sidebar h3 { color: #146c43; margin-top: 0; }
-.nav-item {
-  display: block;
-  width: 100%;
-  padding: 12px;
-  margin-bottom: 10px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  text-align: left;
-  color: #243b30;
-  font: inherit;
-  cursor: pointer;
-}
-.nav-item.active { background: #146c43; color: white; }
-.dashboard-content { min-width: 0; }
-.info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-.info-card { background: #f1f8f4; border-radius: 12px; padding: 18px; overflow-wrap: anywhere; }
-.info-card h3 { color: #146c43; margin-top: 0; }
-.account-summary { margin-bottom: 20px; }
-.temp-password { font-size: 18px; letter-spacing: 1px; background: #fff; padding: 8px 12px; border-radius: 8px; display: inline-block; }
-.patient-form { margin-top: 18px; }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
-select, textarea {
-  display: block; box-sizing: border-box; width: 100%; padding: 12px;
-  border: 1px solid #ccc; border-radius: 8px; background: white;
-  color: #243b30; font: inherit;
+/* Styles for the Patients, Calculator and My profile content. Colours come from the theme tokens in main.css. */
+h2 { margin: 0 0 6px; color: var(--foreground); font-size: 22px; font-weight: 600; }
+h3 { margin: 0 0 8px; color: var(--foreground); font-size: 15px; font-weight: 600; }
+.subtitle { color: var(--muted-foreground); margin: 0 0 20px; }
+small { color: var(--muted-foreground); display: block; margin-top: 6px; }
+.field { margin-bottom: 16px; }
+label { display: block; margin-bottom: 6px; color: var(--foreground); font-weight: 500; }
+input, select, textarea {
+  display: block; box-sizing: border-box; width: 100%; padding: 10px 12px;
+  border: 1px solid var(--input); border-radius: 8px; background: #fff;
+  color: var(--foreground); font: inherit;
 }
 textarea { resize: vertical; }
-select:focus, textarea:focus { border-color: #146c43; outline: 2px solid #d0e8d8; }
-.form-actions { display: flex; gap: 12px; flex-wrap: wrap; }
-.save-profile { width: auto; }
-.secondary-button { border: 1px solid #146c43; border-radius: 8px; padding: 12px 18px; background: #fff; color: #146c43; cursor: pointer; font: inherit; }
-.secondary-button:disabled { opacity: .6; cursor: wait; }
-@media (max-width: 700px) {
-  .form-grid { grid-template-columns: 1fr; }
-  .dashboard-layout, .info-grid { grid-template-columns: 1fr; }
-  .dashboard-header { align-items: flex-start; flex-direction: column; }
-  .logout-button { width: 100%; }
-  .card { padding: 22px; }
+input:focus, select:focus, textarea:focus { border-color: var(--ring); outline: 2px solid var(--accent); outline-offset: 0; }
+.primary-button {
+  width: 100%; border: 0; border-radius: 8px; background: var(--primary); color: var(--primary-foreground);
+  padding: 11px 18px; font: inherit; font-weight: 600; cursor: pointer;
 }
+.primary-button:disabled { opacity: 0.65; cursor: wait; }
+.save-profile { width: auto; }
+.secondary-button {
+  border: 1px solid var(--input); border-radius: 8px; padding: 11px 18px; background: #fff;
+  color: var(--primary); font: inherit; font-weight: 600; cursor: pointer;
+}
+.secondary-button:disabled { opacity: 0.6; cursor: wait; }
+.error { color: var(--destructive); }
+.success { color: var(--primary); }
+.info-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; overflow-wrap: anywhere; }
+.account-summary { margin-bottom: 20px; }
+.temp-password { font-size: 18px; letter-spacing: 1px; background: var(--muted); padding: 8px 12px; border-radius: 8px; display: inline-block; }
+.patient-form { margin-top: 18px; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
+.form-actions { display: flex; gap: 12px; flex-wrap: wrap; }
 .patient-list { display: grid; gap: 12px; margin-top: 18px; }
 .patient-list-item { display: flex; justify-content: space-between; gap: 16px; align-items: center; }
 .patient-list-item h3 { margin-bottom: 10px; }
-.patient-detail { margin-top: 20px; border: 1px solid #bbdccc; }
-.empty-state { margin-top: 18px; color: #666; }
-@media (max-width: 700px) { .patient-list-item { flex-direction: column; align-items: stretch; } }
+.patient-detail { margin-top: 20px; }
+.empty-state { margin-top: 18px; color: var(--muted-foreground); }
+@media (max-width: 700px) {
+  .form-grid { grid-template-columns: 1fr; }
+  .patient-list-item { flex-direction: column; align-items: stretch; }
+}
 </style>
