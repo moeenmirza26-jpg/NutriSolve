@@ -1,7 +1,21 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import LandingPage from './components/LandingPage.vue'
 import AuthPage from './components/AuthPage.vue'
+import AppShell from './components/AppShell.vue'
+import HomePage from './components/HomePage.vue'
+import PasswordPage from './components/PasswordPage.vue'
+import EmptyState from './components/EmptyState.vue'
+import DateOfBirthPicker from './components/DateOfBirthPicker.vue'
+import PatientsPage from './components/PatientsPage.vue'
+import PatientPage from './components/PatientPage.vue'
+import PatientForm from './components/PatientForm.vue'
+import CalculatorPage from './components/CalculatorPage.vue'
+import MyProfilePage from './components/MyProfilePage.vue'
+import TemporaryPasswordSheet from './components/TemporaryPasswordSheet.vue'
+import ActivityLevelSelect from './components/ActivityLevelSelect.vue'
+import NoneOrTextField from './components/NoneOrTextField.vue'
+import { House, Users, Calculator, CalendarDays, BookOpen, UserRound } from '@lucide/vue'
 import { validateAuth, authError, passwordHint, newPasswordError } from './authValidation.js'
 
 // NutriSolve Sprint 1: authentication UI and role-aware navigation prototype.
@@ -23,6 +37,11 @@ const nutritionForm = ref({ age: 30, weight_kg: 70, height_cm: 175, equation_sex
 const nutritionResult = ref(null)
 const nutritionError = ref('')
 const nutritionBusy = ref(false)
+// An estimate never sits next to different inputs: changing any input clears the result and the old error.
+watch(nutritionForm, () => {
+  nutritionResult.value = null
+  nutritionError.value = ''
+}, { deep: true })
 async function estimateNutrition() {
   if (user.value?.role !== 'dietitian' || !accessToken.value) return
   nutritionBusy.value = true
@@ -61,20 +80,24 @@ const patientProfile = ref({
   activity_level: '',
   dietary_goal: '',
   allergies: '',
+  allergies_none: false,
   medical_conditions: '',
+  medical_conditions_none: false,
 })
 const profileLoading = ref(false)
 const profileSaving = ref(false)
 const profileError = ref('')
 const profileNotice = ref('')
+const profileSaveError = ref('')
+// The saved profile from the server, or null. profileLoaded is true once the server has answered, even when there is no profile.
+const myProfile = ref(null)
+const profileLoaded = ref(false)
+const myEditor = ref(null)
 
 // PB-035: dietitian dashboard. Only uses protected, assignment-scoped endpoints.
 const assignedPatients = ref([])
-const selectedPatient = ref(null)
 const assignedLoading = ref(false)
 const assignedError = ref('')
-const detailLoading = ref(false)
-const detailError = ref('')
 
 // Dietitian editor for assigned patients. editor.mode:
 //   'account' - new patient account + profile (server generates the temporary password)
@@ -84,6 +107,9 @@ const editor = ref(null)
 const editorSaving = ref(false)
 const editorError = ref('')
 const editorNotice = ref('')
+const patientSearch = ref('')
+const patientFilter = ref('all')
+const openPatientId = ref(null)
 // Shown once after an account is created. Cleared when the dietitian dismisses it.
 const temporaryPassword = ref(null)
 
@@ -119,7 +145,7 @@ function profileFor(patientId) {
 function emptyProfileForm() {
   return {
     date_of_birth: '', height_cm: '', weight_kg: '',
-    activity_level: '', dietary_goal: '', allergies: '', medical_conditions: '',
+    activity_level: '', dietary_goal: '', allergies: '', allergies_none: false, medical_conditions: '', medical_conditions_none: false,
   }
 }
 
@@ -127,10 +153,11 @@ function resetDietitianData() {
   assignedPatients.value = []
   roster.value = []
   rosterError.value = ''
-  selectedPatient.value = null
   assignedError.value = ''
-  detailError.value = ''
   temporaryPassword.value = null
+  openPatientId.value = null
+  patientSearch.value = ''
+  patientFilter.value = 'all'
   closeEditor()
 }
 
@@ -159,23 +186,52 @@ function openCreateProfile(item) {
   editorNotice.value = ''
 }
 
-function openEditProfile() {
-  if (!selectedPatient.value) return
-  const p = selectedPatient.value
+function openEditProfile(row) {
+  const p = row.profile
+  if (!p) return
   editor.value = {
-    mode: 'edit', patientId: p.user_id, patientNumber: p.patient_number, fullName: p.full_name, email: '',
+    mode: 'edit', patientId: row.patient_id, patientNumber: row.patient_number, fullName: row.full_name, email: '',
     form: {
       date_of_birth: p.date_of_birth ?? '',
       height_cm: p.height_cm == null ? '' : String(p.height_cm),
       weight_kg: p.weight_kg == null ? '' : String(p.weight_kg),
       activity_level: p.activity_level ?? '',
       dietary_goal: p.dietary_goal ?? '',
-      allergies: p.allergies ?? '',
-      medical_conditions: p.medical_conditions ?? '',
+      ...profileAnswers(p.allergies, p.medical_conditions),
     },
   }
   editorError.value = ''
   editorNotice.value = ''
+}
+
+// The patient list. Each row carries its profile from the assigned-patients list, so opening a patient needs no extra request.
+const patientRows = computed(() =>
+  roster.value.map((item) => ({ ...item, profile: item.has_profile ? profileFor(item.patient_id) ?? null : null }))
+)
+const openPatientRow = computed(() => patientRows.value.find((row) => row.patient_id === openPatientId.value) ?? null)
+
+function openPatient(patientId) {
+  closeEditor()
+  openPatientId.value = patientId
+}
+
+function closePatient() {
+  openPatientId.value = null
+  editorNotice.value = ''
+}
+
+function openPatientFromHome(patientId) {
+  selectSection('patients')
+  openPatient(patientId)
+}
+
+function showAllPatients() {
+  patientSearch.value = ''
+  patientFilter.value = 'all'
+}
+
+function retryPatients() {
+  loadAssignedPatients()
 }
 
 function accountError(status, data) {
@@ -250,9 +306,8 @@ async function saveAssignedProfile() {
       throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save patient profile.')
     }
     editor.value = null
+    openPatientId.value = current.patientId
     await loadAssignedPatients()
-    // Write responses carry profile fields only; refetch so the patient's name is shown.
-    await viewAssignedPatient(current.patientId)
     editorNotice.value = mode === 'create' ? 'Patient profile created.' : 'Patient profile updated.'
   } catch (err) {
     editorError.value = err instanceof Error ? err.message : 'Could not save patient profile.'
@@ -266,7 +321,6 @@ async function loadAssignedPatients() {
   loadRoster()
   assignedLoading.value = true
   assignedError.value = ''
-  selectedPatient.value = null
   try {
     const response = await fetch('/api/patients/assigned', {
       headers: { Authorization: `Bearer ${accessToken.value}` },
@@ -287,36 +341,13 @@ async function loadAssignedPatients() {
   }
 }
 
-async function viewAssignedPatient(patientId) {
-  if (user.value?.role !== 'dietitian' || !accessToken.value) return
-  detailLoading.value = true
-  detailError.value = ''
-  selectedPatient.value = null
-  closeEditor()
-  try {
-    const response = await fetch(`/api/patients/assigned/${encodeURIComponent(patientId)}`, {
-      headers: { Authorization: `Bearer ${accessToken.value}` },
-    })
-    const data = await readJsonResponse(response)
-    if (!response.ok) {
-      if (response.status === 404) throw new Error('This profile was not found or is not assigned to you.')
-      if (response.status === 401) throw new Error('Session expired. Log out and sign in again.')
-      throw new Error(typeof data.detail === 'string' ? data.detail : 'Unable to load this profile.')
-    }
-    selectedPatient.value = data
-  } catch (err) {
-    detailError.value = err instanceof Error ? err.message : 'Unable to load this profile.'
-  } finally {
-    detailLoading.value = false
-  }
-}
-
 function clearPatientProfile() {
-  patientProfile.value = {
-    date_of_birth: '', height_cm: '', weight_kg: '',
-    activity_level: '', dietary_goal: '', allergies: '', medical_conditions: '',
-  }
+  patientProfile.value = emptyProfileForm()
+  myProfile.value = null
+  profileLoaded.value = false
+  myEditor.value = null
   profileError.value = ''
+  profileSaveError.value = ''
   profileNotice.value = ''
 }
 
@@ -327,8 +358,7 @@ function mapPatientProfile(value) {
     weight_kg: value.weight_kg == null ? '' : String(value.weight_kg),
     activity_level: value.activity_level ?? '',
     dietary_goal: value.dietary_goal ?? '',
-    allergies: value.allergies ?? '',
-    medical_conditions: value.medical_conditions ?? '',
+    ...profileAnswers(value.allergies, value.medical_conditions),
   }
 }
 
@@ -342,8 +372,9 @@ async function loadPatientProfile() {
       headers: { Authorization: `Bearer ${accessToken.value}` },
     })
     if (response.status === 404) {
-      clearPatientProfile()
-      profileNotice.value = 'No patient profile saved yet. Complete the form below.'
+      myProfile.value = null
+      patientProfile.value = emptyProfileForm()
+      profileLoaded.value = true
       return
     }
     const data = await readJsonResponse(response)
@@ -351,29 +382,63 @@ async function loadPatientProfile() {
       if (response.status === 401) throw new Error('Your session expired. Please log out and sign in again.')
       throw new Error(typeof data.detail === 'string' ? data.detail : 'Unable to load patient profile.')
     }
+    myProfile.value = data
+    profileLoaded.value = true
     mapPatientProfile(data)
   } catch (err) {
+    myProfile.value = null
     profileError.value = err instanceof Error ? err.message : 'Unable to load patient profile.'
   } finally {
     profileLoading.value = false
   }
 }
 
-// KAN-44: required profile fields. Allergies and medical conditions must be answered (enter "None").
+// KAN-44: required profile fields. Allergies and medical conditions need an answer:
+// either text, or the "No known" box, which saves "None".
 const PROFILE_REQUIRED_FIELDS = [
   ['date_of_birth', 'date of birth'],
   ['height_cm', 'height'],
   ['weight_kg', 'weight'],
   ['activity_level', 'activity level'],
   ['dietary_goal', 'dietary goal'],
-  ['allergies', 'allergies (enter None if none)'],
-  ['medical_conditions', 'medical conditions (enter None if none)'],
 ]
 
+// A saved "None" loads as the box being ticked, with an empty text box.
+function answerFields(value) {
+  const saved = String(value ?? '')
+  const none = saved.trim().toLowerCase() === 'none'
+  return { text: none ? '' : saved, none }
+}
+
+function profileAnswers(allergies, conditions) {
+  const a = answerFields(allergies)
+  const c = answerFields(conditions)
+  return {
+    allergies: a.text,
+    allergies_none: a.none,
+    medical_conditions: c.text,
+    medical_conditions_none: c.none,
+  }
+}
+
+function answerErrors(p) {
+  const missing = []
+  if (!p.allergies_none && String(p.allergies ?? '').trim() === '') {
+    missing.push('allergies (fill in or tick "No known allergies")')
+  }
+  if (!p.medical_conditions_none && String(p.medical_conditions ?? '').trim() === '') {
+    missing.push('medical conditions (fill in or tick "No known medical conditions")')
+  }
+  return missing
+}
+
 function requiredProfileError(p) {
-  const missing = PROFILE_REQUIRED_FIELDS
-    .filter(([key]) => String(p[key] ?? '').trim() === '')
-    .map(([, label]) => label)
+  const missing = [
+    ...PROFILE_REQUIRED_FIELDS
+      .filter(([key]) => String(p[key] ?? '').trim() === '')
+      .map(([, label]) => label),
+    ...answerErrors(p),
+  ]
   return missing.length ? `Complete the required fields: ${missing.join(', ')}.` : ''
 }
 
@@ -384,8 +449,8 @@ function profileFormToPayload(p) {
     weight_kg: p.weight_kg === '' ? null : Number(p.weight_kg),
     activity_level: p.activity_level || null,
     dietary_goal: p.dietary_goal || null,
-    allergies: p.allergies.trim(),
-    medical_conditions: p.medical_conditions.trim(),
+    allergies: p.allergies_none ? 'None' : p.allergies.trim(),
+    medical_conditions: p.medical_conditions_none ? 'None' : p.medical_conditions.trim(),
   }
 }
 
@@ -393,11 +458,11 @@ async function savePatientProfile() {
   if (user.value?.role !== 'patient' || !accessToken.value || profileSaving.value) return
   const missingError = requiredProfileError(patientProfile.value)
   if (missingError) {
-    profileError.value = missingError
+    profileSaveError.value = missingError
     return
   }
   profileSaving.value = true
-  profileError.value = ''
+  profileSaveError.value = ''
   profileNotice.value = ''
   try {
     const response = await fetch('/api/patients/me', {
@@ -414,18 +479,39 @@ async function savePatientProfile() {
       if (response.status === 422) throw new Error('Check the date, height, weight and selected options.')
       throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save profile.')
     }
+    myProfile.value = data
+    profileLoaded.value = true
     mapPatientProfile(data)
-    profileNotice.value = 'Patient profile saved successfully.'
+    myEditor.value = null
+    profileNotice.value = 'Your profile is saved.'
   } catch (err) {
-    profileError.value = err instanceof Error ? err.message : 'Could not save profile.'
+    profileSaveError.value = err instanceof Error ? err.message : 'Could not save profile.'
   } finally {
     profileSaving.value = false
   }
 }
+// Opens the same form for editing or for the first profile. The form fills from the saved profile.
+function openMyProfileEditor() {
+  if (myProfile.value) mapPatientProfile(myProfile.value)
+  else patientProfile.value = emptyProfileForm()
+  profileNotice.value = ''
+  profileSaveError.value = ''
+  myEditor.value = {
+    mode: 'self', patientId: '', patientNumber: user.value?.patient_number ?? null,
+    fullName: user.value?.full_name ?? '', email: '', form: patientProfile.value,
+  }
+}
+
+function closeMyEditor() {
+  myEditor.value = null
+  profileSaveError.value = ''
+}
+
 
 function selectSection(sectionId) {
   activeSection.value = sectionId
-  if (sectionId === 'profile' && user.value?.role === 'patient') loadPatientProfile()
+  if (sectionId === 'patients') openPatientId.value = null
+  if ((sectionId === 'profile' || sectionId === 'overview') && user.value?.role === 'patient') loadPatientProfile()
   if (sectionId === 'patients' && user.value?.role === 'dietitian') loadAssignedPatients()
   if (sectionId === 'overview' && user.value?.role === 'dietitian') loadRoster()
 }
@@ -474,45 +560,51 @@ async function submitChangePassword() {
   }
 }
 
+// Navigation for each role. The ids are the section ids that selectSection uses.
 const roleNavigation = computed(() => {
   switch (user.value?.role) {
     case 'dietitian':
       return [
-        { id: 'overview', label: 'Dashboard' },
-        { id: 'patients', label: 'Patient Management' },
-        { id: 'nutrition', label: 'Nutrition Calculator' },
-        { id: 'plans', label: 'Meal Plan Reviews' },
+        { id: 'overview', label: 'Home', icon: House },
+        { id: 'patients', label: 'Patients', icon: Users },
+        { id: 'nutrition', label: 'Calculator', icon: Calculator },
+        { id: 'plans', label: 'Meal plans', icon: CalendarDays },
       ]
     case 'admin':
       return [
-        { id: 'overview', label: 'Dashboard' },
-        { id: 'users', label: 'User Management' },
-        { id: 'recipes', label: 'Recipe Management' },
+        { id: 'overview', label: 'Home', icon: House },
+        { id: 'users', label: 'People', icon: Users },
+        { id: 'recipes', label: 'Recipes', icon: BookOpen },
       ]
     default:
       return [
-        { id: 'overview', label: 'Dashboard' },
-        { id: 'profile', label: 'My Profile' },
-        { id: 'myplans', label: 'My Meal Plans' },
+        { id: 'overview', label: 'Home', icon: House },
+        { id: 'myplans', label: 'My plan', icon: CalendarDays },
+        { id: 'profile', label: 'My profile', icon: UserRound },
       ]
   }
 })
 
-const navigationItems = computed(() => [
-  ...roleNavigation.value,
-  { id: 'password', label: 'Change Password' },
-])
+const roleLabel = computed(() => {
+  switch (user.value?.role) {
+    case 'dietitian':
+      return 'Dietitian'
+    case 'admin':
+      return 'Administrator'
+    default:
+      return 'Patient'
+  }
+})
 
-const sectionDescriptions = {
-  plans: 'Dietitian meal plan reviews are planned for a later sprint.',
-  users: 'Administrator user management is planned for a later sprint.',
-  recipes: 'Recipe management is planned for a later sprint.',
-  myplans: 'Approved meal plans will appear here when implemented.',
+// Sections that are not built yet. Each one shows EmptyState.
+const emptyStates = {
+  plans: { icon: CalendarDays, title: 'Meal plans', text: 'Meal plans waiting for your review will appear here.' },
+  myplans: { icon: CalendarDays, title: 'My plan', text: 'Your meal plan will appear here once your dietitian approves it.' },
+  users: { icon: Users, title: 'People', text: 'Accounts and their roles will appear here.' },
+  recipes: { icon: BookOpen, title: 'Recipes', text: 'Recipes will appear here.' },
 }
-
-const activeLabel = computed(() =>
-  navigationItems.value.find((item) => item.id === activeSection.value)?.label ?? 'Dashboard'
-)
+const fallbackEmptyState = { icon: House, title: 'Nothing here yet', text: 'Choose a section from the menu.' }
+const emptyState = computed(() => emptyStates[activeSection.value] ?? fallbackEmptyState)
 
 onMounted(async () => {
   try {
@@ -596,6 +688,7 @@ async function submitForm() {
     resetDietitianData()
     nutritionResult.value = null
     if (user.value.role === 'dietitian') loadRoster()
+    if (user.value.role === 'patient') loadPatientProfile()
     message.value = 'Login successful.'
   } catch (err) {
     accessToken.value = ''
@@ -640,479 +733,127 @@ function logout() {
     @switch-mode="switchMode"
     @home="goHome"
   />
-  <div v-else class="page">
-    <div class="card" :class="{ 'dashboard-card': user }">
-      <div class="logo">
-        <h1>NutriSolve</h1>
-        <p>AI-Based Personalized Meal Planning System</p>
-      </div>
+  <div v-else>
+    <AppShell
+      :nav-items="roleNavigation"
+      :active-section="activeSection"
+      :must-change-password="user.must_change_password"
+      :user-name="user.full_name"
+      :user-role="roleLabel"
+      @navigate="selectSection"
+      @password="selectSection('password')"
+      @signout="logout"
+    >
+      <p v-if="backendStatus === 'Backend unavailable'" class="mb-4 rounded-lg border border-destructive/30 bg-destructive-soft px-3 py-2 text-sm text-destructive" role="alert">
+        The backend is unavailable. Some information may not load.
+      </p>
 
-
-      <div class="dashboard">
-        <header class="dashboard-header">
-          <div>
-            <h2>NutriSolve Dashboard</h2>
-            <p>Welcome, {{ user.full_name }}</p>
-          </div>
-          <button class="logout-button" type="button" @click="logout">Log Out</button>
-        </header>
-
-        <div class="dashboard-layout">
-          <nav v-if="!user.must_change_password" class="sidebar" aria-label="Dashboard navigation">
-            <h3>Navigation</h3>
-            <button
-              v-for="item in navigationItems"
-              :key="item.id"
-              class="nav-item"
-              :class="{ active: activeSection === item.id }"
-              :aria-current="activeSection === item.id ? 'page' : undefined"
-              type="button"
-              @click="selectSection(item.id)"
-            >
-              {{ item.label }}
-            </button>
-          </nav>
-
-          <main class="dashboard-content">
-            <div v-if="user.must_change_password || activeSection === 'password'">
-              <h2>{{ user.must_change_password ? 'Set a new password to continue' : 'Change Password' }}</h2>
-              <p class="subtitle">
-                {{ user.must_change_password
-                  ? 'Your dietitian created this account with a temporary password. Choose your own password before you continue.'
-                  : 'Choose a new password. Your current password is required.' }}
-              </p>
-              <form class="patient-form" @submit.prevent="submitChangePassword">
-                <div class="field">
-                  <label for="current-password-change">Current password</label>
-                  <input id="current-password-change" v-model="passwordForm.current" type="password" autocomplete="current-password" required />
-                </div>
-                <div class="field">
-                  <label for="new-password-change">New password</label>
-                  <input id="new-password-change" v-model="passwordForm.next" type="password" autocomplete="new-password" minlength="8" required />
-                  <small>{{ passwordHint }}</small>
-                </div>
-                <div class="field">
-                  <label for="confirm-password-change">Confirm new password</label>
-                  <input id="confirm-password-change" v-model="passwordForm.confirm" type="password" autocomplete="new-password" required />
-                </div>
-                <p v-if="passwordError" class="error" role="alert">{{ passwordError }}</p>
-                <p v-if="passwordNotice" class="success" role="status">{{ passwordNotice }}</p>
-                <button class="primary-button save-profile" type="submit" :disabled="passwordSaving">
-                  {{ passwordSaving ? 'Saving...' : 'Save New Password' }}
-                </button>
-              </form>
-            </div>
-            <div v-else-if="activeSection === 'overview'">
-              <h2>
-                {{ user.role === 'dietitian' ? 'Dietitian Overview' : user.role === 'admin' ? 'Administrator Overview' : 'Patient Overview' }}
-              </h2>
-              <p class="subtitle">Welcome to your NutriSolve workspace.</p>
-              <div class="info-grid">
-                <section class="info-card">
-                  <h3>Account Information</h3>
-                  <p><strong>Name:</strong> {{ user.full_name }}</p>
-                  <p><strong>Email:</strong> {{ user.email }}</p>
-                  <p><strong>Role:</strong> {{ user.role }}</p>
-                  <p v-if="user.patient_number"><strong>Patient number:</strong> #{{ user.patient_number }}</p>
-                </section>
-                <section class="info-card">
-                  <h3>System Status</h3>
-                  <p>{{ backendStatus }}</p>
-                  <p>Authentication successful</p>
-                </section>
-                <section v-if="user.role === 'dietitian'" class="info-card">
-                  <h3>Assigned Patients</h3>
-                  <p v-if="rosterLoading" role="status">Loading patients...</p>
-                  <p v-else-if="rosterError" class="error" role="alert">{{ rosterError }}</p>
-                  <template v-else>
-                    <p><strong>Count:</strong> {{ roster.length }}</p>
-                    <ul v-if="roster.length">
-                      <li v-for="item in roster" :key="item.patient_id">
-                        {{ item.full_name }} (Patient #{{ item.patient_number }})<span v-if="!item.has_profile" class="subtitle"> - no profile yet</span>
-                      </li>
-                    </ul>
-                    <p v-else class="empty-state">No assigned patients yet.</p>
-                  </template>
-                </section>
-              </div>
-            </div>
+      <PasswordPage
+        v-if="user.must_change_password || activeSection === 'password'"
+        :forced="user.must_change_password"
+        :current="passwordForm.current"
+        :next="passwordForm.next"
+        :confirm="passwordForm.confirm"
+        :error="passwordError"
+        :notice="passwordNotice"
+        :saving="passwordSaving"
+        @update:current="passwordForm.current = $event"
+        @update:next="passwordForm.next = $event"
+        @update:confirm="passwordForm.confirm = $event"
+        @submit="submitChangePassword"
+      />
+      <HomePage
+        v-else-if="activeSection === 'overview'"
+        :role="user.role"
+        :user-name="user.full_name"
+        :roster="roster"
+        :roster-loading="rosterLoading"
+        :roster-error="rosterError"
+        :patient-profile-missing="profileLoaded && !myProfile"
+        @open-patient="openPatientFromHome"
+        @open-profile="selectSection('profile')"
+      />
             <div v-else-if="activeSection === 'patients' && user.role === 'dietitian'">
-              <h2>Assigned Patients</h2>
-              <p class="subtitle">Profiles for patients explicitly assigned to your dietitian account. Synthetic data only.</p>
-              <div class="form-actions">
-                <button class="secondary-button" type="button" :disabled="assignedLoading" @click="loadAssignedPatients">
-                  {{ assignedLoading ? 'Refreshing...' : 'Refresh Assigned Patients' }}
-                </button>
-                <button class="primary-button save-profile" type="button" :disabled="editorSaving" @click="openCreateAccount()">
-                  Create Patient Account
-                </button>
-              </div>
-              <section v-if="temporaryPassword" class="info-card patient-detail" role="status">
-                <h3>Temporary password for Patient #{{ temporaryPassword.patientNumber }}</h3>
-                <p><strong>{{ temporaryPassword.fullName }}</strong> must choose a new password at first sign-in.</p>
-                <p><code class="temp-password">{{ temporaryPassword.password }}</code></p>
-                <p class="subtitle">Shown only once. Copy it now and give it to the patient. It is not stored and cannot be shown again.</p>
-                <button class="secondary-button" type="button" @click="dismissTemporaryPassword">I have copied it</button>
-              </section>
-              <p v-if="editorNotice" class="success" role="status">{{ editorNotice }}</p>
-              <section v-if="editor" class="info-card patient-detail" aria-live="polite">
-                <h3>{{ editor.mode === 'account' ? 'Create Patient Account' : editor.mode === 'create' ? 'Create Patient Profile' : 'Edit Patient Profile' }}</h3>
-                <p class="subtitle">Only patients assigned to you can be created or edited. Use synthetic test data only.</p>
-                <form class="patient-form" @submit.prevent="saveAssignedProfile">
-                  <template v-if="editor.mode === 'account'">
-                    <div class="form-grid">
-                      <div class="field">
-                        <label for="account-name">Full name</label>
-                        <input id="account-name" v-model="editor.fullName" type="text" maxlength="100" required />
-                      </div>
-                      <div class="field">
-                        <label for="account-email">Email address (lowercase)</label>
-                        <input id="account-email" v-model="editor.email" type="email" required />
-                      </div>
-                    </div>
-                  </template>
-                  <p v-else><strong>Patient #{{ editor.patientNumber }}</strong> - {{ editor.fullName }}</p>
-                  <div class="form-grid">
-                    <div class="field">
-                      <label for="editor-birth-date">Date of Birth</label>
-                      <input id="editor-birth-date" v-model="editor.form.date_of_birth" type="date" min="1900-01-01" :max="new Date().toISOString().slice(0, 10)" required />
-                    </div>
-                    <div class="field">
-                      <label for="editor-height">Height (cm)</label>
-                      <input id="editor-height" v-model="editor.form.height_cm" type="number" min="50" max="250" step="0.1" placeholder="e.g. 175" required />
-                    </div>
-                    <div class="field">
-                      <label for="editor-weight">Weight (kg)</label>
-                      <input id="editor-weight" v-model="editor.form.weight_kg" type="number" min="10" max="400" step="0.1" placeholder="e.g. 70" required />
-                    </div>
-                    <div class="field">
-                      <label for="editor-activity">Activity Level</label>
-                      <select id="editor-activity" v-model="editor.form.activity_level" required>
-                        <option value="">Select activity level</option>
-                        <option value="sedentary">Sedentary</option>
-                        <option value="light">Light</option>
-                        <option value="moderate">Moderate</option>
-                        <option value="active">Active</option>
-                        <option value="very_active">Very active</option>
-                      </select>
-                    </div>
-                    <div class="field">
-                      <label for="editor-goal">Dietary Goal</label>
-                      <select id="editor-goal" v-model="editor.form.dietary_goal" required>
-                        <option value="">Select dietary goal</option>
-                        <option value="maintenance">Maintenance</option>
-                        <option value="weight_loss">Weight loss</option>
-                        <option value="weight_gain">Weight gain</option>
-                        <option value="general_health">General health</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div class="field">
-                    <label for="editor-allergies">Allergies (synthetic test data)</label>
-                    <textarea id="editor-allergies" v-model="editor.form.allergies" rows="3" maxlength="2000" placeholder="Enter None if there are none" required></textarea>
-                  </div>
-                  <div class="field">
-                    <label for="editor-conditions">Medical Conditions (synthetic test data)</label>
-                    <textarea id="editor-conditions" v-model="editor.form.medical_conditions" rows="3" maxlength="2000" placeholder="Enter None if there are none" required></textarea>
-                  </div>
-                  <p v-if="editorError" class="error" role="alert">{{ editorError }}</p>
-                  <div class="form-actions">
-                    <button class="primary-button save-profile" type="submit" :disabled="editorSaving">
-                      {{ editorSaving ? 'Saving...' : editor.mode === 'account' ? 'Create Account' : editor.mode === 'create' ? 'Create Profile' : 'Save Changes' }}
-                    </button>
-                    <button class="secondary-button" type="button" :disabled="editorSaving" @click="closeEditor">Cancel</button>
-                  </div>
-                </form>
-              </section>
-              <p v-if="assignedLoading" role="status">Loading assigned patients...</p>
-              <p v-if="assignedError" class="error" role="alert">{{ assignedError }}</p>
-              <p v-if="!assignedLoading && !assignedError && roster.length === 0" class="empty-state">
-                No assigned patient profiles. Assignments are set up by an authorized local project operator, not through public registration.
-              </p>
-              <div v-if="roster.length" class="patient-list">
-                <article v-for="item in roster" :key="item.patient_id" class="info-card patient-list-item">
-                  <div>
-                    <h3>{{ item.full_name }}</h3>
-                    <p class="subtitle">Patient #{{ item.patient_number }}</p>
-                    <template v-if="item.has_profile">
-                      <p><strong>Dietary goal:</strong> {{ profileFor(item.patient_id)?.dietary_goal || 'Not provided' }}</p>
-                      <p><strong>Meal plans:</strong> Not yet available (planned for a later sprint).</p>
-                    </template>
-                    <p v-else><strong>Profile:</strong> No profile yet.</p>
-                  </div>
-                  <button v-if="item.has_profile" class="secondary-button" type="button" :disabled="detailLoading" @click="viewAssignedPatient(item.patient_id)">
-                    View profile
-                  </button>
-                  <button v-else class="primary-button save-profile" type="button" :disabled="editorSaving" @click="openCreateProfile(item)">
-                    Create profile
-                  </button>
-                </article>
-              </div>
-              <p v-if="rosterError" class="error" role="alert">{{ rosterError }}</p>
-              <p v-if="detailError" class="error" role="alert">{{ detailError }}</p>
-              <p v-if="detailLoading" role="status">Loading selected profile...</p>
-              <section v-if="selectedPatient" class="info-card patient-detail">
-                <h3>{{ selectedPatient.full_name }}</h3>
-                <p><strong>Patient number:</strong> #{{ selectedPatient.patient_number }}</p>
-                <p><strong>Date of birth:</strong> {{ selectedPatient.date_of_birth || 'Not provided' }}</p>
-                <p><strong>Height (cm):</strong> {{ selectedPatient.height_cm ?? 'Not provided' }}</p>
-                <p><strong>Weight (kg):</strong> {{ selectedPatient.weight_kg ?? 'Not provided' }}</p>
-                <p><strong>Activity level:</strong> {{ selectedPatient.activity_level || 'Not provided' }}</p>
-                <p><strong>Dietary goal:</strong> {{ selectedPatient.dietary_goal || 'Not provided' }}</p>
-                <p><strong>Allergies:</strong> {{ selectedPatient.allergies || 'Not provided' }}</p>
-                <p><strong>Medical conditions:</strong> {{ selectedPatient.medical_conditions || 'Not provided' }}</p>
-                <p><strong>Meal plans:</strong> Not yet available (planned for a later sprint).</p>
-                <div class="form-actions">
-                  <button class="primary-button save-profile" type="button" :disabled="editorSaving" @click="openEditProfile">Edit Profile</button>
-                  <button class="secondary-button" type="button" @click="selectedPatient = null">Close details</button>
-                </div>
-              </section>
+              <template v-if="openPatientRow">
+                <PatientPage
+                  :row="openPatientRow"
+                  :notice="editorNotice"
+                  @back="closePatient"
+                  @edit="openEditProfile(openPatientRow)"
+                  @complete="openCreateProfile(openPatientRow)"
+                />
+              </template>
+              <template v-else>
+                <PatientsPage
+                  v-model:search="patientSearch"
+                  v-model:filter="patientFilter"
+                  :rows="patientRows"
+                  :loading="assignedLoading || rosterLoading"
+                  :error="assignedError || rosterError"
+                  :notice="editorNotice"
+                  @open="openPatient"
+                  @add="openCreateAccount"
+                  @retry="retryPatients"
+                  @show-all="showAllPatients"
+                />
+              </template>
+              <PatientForm
+                v-if="editor"
+                :editor="editor"
+                :saving="editorSaving"
+                :error="editorError"
+                @save="saveAssignedProfile"
+                @close="closeEditor"
+              />
+              <TemporaryPasswordSheet :info="temporaryPassword" @done="dismissTemporaryPassword" />
             </div>
             <div v-else-if="activeSection === 'nutrition' && user.role === 'dietitian'">
-              <h2>Adult Nutrition Calculator</h2>
-              <p class="subtitle">PB-017 / PB-018 — educational estimates using synthetic adult data. Enter values manually; this does not read or change patient records.</p>
-              <form class="info-card" @submit.prevent="estimateNutrition">
-                <div class="profile-grid">
-                  <div class="field"><label for="nutrition-age">Age (19–78)</label>
-                    <input id="nutrition-age" v-model.number="nutritionForm.age" type="number" min="19" max="78" step="1" required /></div>
-                  <div class="field"><label for="nutrition-height">Height (cm)</label>
-                    <input id="nutrition-height" v-model.number="nutritionForm.height_cm" type="number" min="100" max="230" step="0.1" required /></div>
-                  <div class="field"><label for="nutrition-weight">Weight (kg)</label>
-                    <input id="nutrition-weight" v-model.number="nutritionForm.weight_kg" type="number" min="20" max="300" step="0.1" required /></div>
-                  <div class="field"><label for="nutrition-sex">Equation sex parameter</label>
-                    <select id="nutrition-sex" v-model="nutritionForm.equation_sex" required>
-                      <option value="male">Male equation</option><option value="female">Female equation</option>
-                    </select></div>
-                  <div class="field"><label for="nutrition-activity">Activity level</label>
-                    <select id="nutrition-activity" v-model="nutritionForm.activity_level" required>
-                      <option value="sedentary">Sedentary</option><option value="light">Light</option>
-                      <option value="moderate">Moderate</option><option value="active">Active</option>
-                      <option value="very_active">Very active</option>
-                    </select></div>
-                </div>
-                <p class="subtitle">The two equation parameters reflect the original Mifflin–St Jeor model; this prototype does not cover all individuals.</p>
-                <p v-if="nutritionError" class="error" role="alert">{{ nutritionError }}</p>
-                <button type="submit" class="primary-button" :disabled="nutritionBusy">{{ nutritionBusy ? 'Calculating…' : 'Calculate Estimate' }}</button>
-              </form>
-              <section v-if="nutritionResult" class="info-card patient-detail" aria-live="polite">
-                <h3>Estimated Daily Nutrition References</h3>
-                <p><strong>Age group:</strong> {{ nutritionResult.age_group }}</p>
-                <p><strong>Resting energy:</strong> {{ nutritionResult.resting_energy_kcal }} kcal/day</p>
-                <p><strong>Estimated maintenance energy:</strong> {{ nutritionResult.maintenance_energy_kcal }} kcal/day</p>
-                <p><strong>Carbohydrate AMDR:</strong> {{ nutritionResult.carbohydrates.minimum_g }}–{{ nutritionResult.carbohydrates.maximum_g }} g/day</p>
-                <p><strong>Protein AMDR:</strong> {{ nutritionResult.protein.minimum_g }}–{{ nutritionResult.protein.maximum_g }} g/day</p>
-                <p><strong>Fat AMDR:</strong> {{ nutritionResult.fat.minimum_g }}–{{ nutritionResult.fat.maximum_g }} g/day</p>
-                <p><strong>Fiber reference:</strong> {{ nutritionResult.fiber_reference_g }} g/day</p>
-                <p><strong>Adult carbohydrate RDA:</strong> {{ nutritionResult.carbohydrate_rda_g }} g/day</p>
-                <p><strong>Adult protein RDA:</strong> {{ nutritionResult.protein_rda_g }} g/day</p>
-                <p class="subtitle">{{ nutritionResult.warning }}</p>
-              </section>
+              <CalculatorPage
+                :form="nutritionForm"
+                :result="nutritionResult"
+                :error="nutritionError"
+                :busy="nutritionBusy"
+                @submit="estimateNutrition"
+              />
             </div>
             <div v-else-if="activeSection === 'profile' && user.role === 'patient'">
-              <h2>My Patient Profile</h2>
-              <p class="subtitle">Enter synthetic test information only. Your changes are stored in PostgreSQL.</p>
-              <section class="info-card account-summary">
-                <p><strong>Account:</strong> {{ user.full_name }} ({{ user.email }})</p>
-                <p v-if="user.patient_number"><strong>Patient number:</strong> #{{ user.patient_number }}</p>
-              </section>
-
-              <p v-if="profileLoading" role="status">Loading profile...</p>
-              <p v-if="profileError" class="error" role="alert">{{ profileError }}</p>
-              <p v-if="profileNotice" class="success" role="status">{{ profileNotice }}</p>
-
-              <form class="patient-form" @submit.prevent="savePatientProfile">
-                <div class="form-grid">
-                  <div class="field">
-                    <label for="birth-date">Date of Birth</label>
-                    <input id="birth-date" required v-model="patientProfile.date_of_birth" type="date" min="1900-01-01" :max="new Date().toISOString().slice(0, 10)" />
-                  </div>
-                  <div class="field">
-                    <label for="height">Height (cm)</label>
-                    <input id="height" required v-model="patientProfile.height_cm" type="number" min="50" max="250" step="0.1" placeholder="e.g. 175" />
-                  </div>
-                  <div class="field">
-                    <label for="weight">Weight (kg)</label>
-                    <input id="weight" required v-model="patientProfile.weight_kg" type="number" min="10" max="400" step="0.1" placeholder="e.g. 70" />
-                  </div>
-                  <div class="field">
-                    <label for="activity">Activity Level</label>
-                    <select id="activity" required v-model="patientProfile.activity_level">
-                      <option value="">Select activity level</option>
-                      <option value="sedentary">Sedentary</option>
-                      <option value="light">Light</option>
-                      <option value="moderate">Moderate</option>
-                      <option value="active">Active</option>
-                      <option value="very_active">Very active</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label for="goal">Dietary Goal</label>
-                    <select id="goal" required v-model="patientProfile.dietary_goal">
-                      <option value="">Select dietary goal</option>
-                      <option value="maintenance">Maintenance</option>
-                      <option value="weight_loss">Weight loss</option>
-                      <option value="weight_gain">Weight gain</option>
-                      <option value="general_health">General health</option>
-                    </select>
-                  </div>
-                </div>
-                <div class="field">
-                  <label for="allergies">Allergies (synthetic test data)</label>
-                  <textarea id="allergies" required v-model="patientProfile.allergies" rows="3" maxlength="2000" placeholder="Enter None if there are none"></textarea>
-                </div>
-                <div class="field">
-                  <label for="medical-conditions">Medical Conditions (synthetic test data)</label>
-                  <textarea id="medical-conditions" required v-model="patientProfile.medical_conditions" rows="3" maxlength="2000" placeholder="Enter None if there are none"></textarea>
-                </div>
-                <div class="form-actions">
-                  <button class="primary-button save-profile" type="submit" :disabled="profileSaving || profileLoading">
-                    {{ profileSaving ? 'Saving...' : 'Save Patient Profile' }}
-                  </button>
-                  <button class="secondary-button" type="button" :disabled="profileSaving || profileLoading" @click="loadPatientProfile">
-                    Reload Saved Data
-                  </button>
-                </div>
-              </form>
+              <MyProfilePage
+                :profile="myProfile"
+                :name="user.full_name"
+                :patient-number="user.patient_number"
+                :loading="profileLoading || (!profileLoaded && !profileError)"
+                :error="profileError"
+                :notice="profileNotice"
+                @edit="openMyProfileEditor"
+                @fill="openMyProfileEditor"
+                @retry="loadPatientProfile"
+              />
+              <PatientForm
+                v-if="myEditor"
+                :editor="myEditor"
+                :saving="profileSaving"
+                :error="profileSaveError"
+                @save="savePatientProfile"
+                @close="closeMyEditor"
+              />
             </div>
-            <div v-else>
-              <h2>{{ activeLabel }}</h2>
-              <section class="info-card">
-                <p>{{ sectionDescriptions[activeSection] ?? 'This feature is not yet implemented.' }}</p>
-              </section>
-            </div>
-          </main>
-        </div>
-      </div>
-
-      <p class="status" role="status">{{ backendStatus }}</p>
-    </div>
+      <EmptyState v-else :icon="emptyState.icon" :title="emptyState.title" :text="emptyState.text" />
+    </AppShell>
   </div>
 </template>
 
 <style scoped>
-.page {
-  min-height: 100vh;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  box-sizing: border-box;
-  padding: 24px;
-  background: #edf6f0;
-  color: #243b30;
-  font-family: Arial, sans-serif;
-}
-.card {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 420px;
-  padding: 34px;
-  background: white;
-  border-radius: 16px;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
-}
-.dashboard-card { max-width: 1080px; }
-.logo { text-align: center; margin-bottom: 28px; }
-.logo h1 { color: #146c43; font-size: 34px; margin: 0 0 8px; }
-.logo p { color: #666; font-size: 14px; margin: 0; }
-h2 { margin-top: 0; color: #243b30; }
-.subtitle { color: #666; margin-bottom: 24px; }
-.field { margin-bottom: 18px; }
-label { display: block; margin-bottom: 8px; font-weight: 600; }
-input {
-  box-sizing: border-box;
-  display: block;
-  width: 100%;
-  padding: 12px;
-  border: 1px solid #ccc;
-  border-radius: 8px;
-  font: inherit;
-}
-input:focus { border-color: #146c43; outline: 2px solid #d0e8d8; }
-small { color: #666; display: block; margin-top: 6px; }
-.primary-button, .logout-button {
-  border: 0;
-  border-radius: 8px;
-  background: #146c43;
-  color: white;
-  padding: 12px 18px;
-  cursor: pointer;
-  font: inherit;
-}
-.primary-button { width: 100%; }
-.primary-button:disabled { opacity: 0.65; cursor: wait; }
-.switch { text-align: center; margin-top: 22px; }
-.text-button {
-  border: 0;
-  background: transparent;
-  color: #146c43;
-  font: inherit;
-  font-weight: 700;
-  cursor: pointer;
-}
-.error { color: #b71c1c; }
-.success { color: #146c43; }
-.status { font-size: 12px; color: #666; text-align: center; margin: 26px 0 0; }
-.dashboard-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid #e4e9e5;
-}
-.dashboard-header p { color: #666; margin: 0; }
-.dashboard-layout {
-  display: grid;
-  grid-template-columns: 225px minmax(0, 1fr);
-  gap: 24px;
-  margin-top: 24px;
-}
-.sidebar { background: #edf6f0; padding: 18px; border-radius: 12px; }
-.sidebar h3 { color: #146c43; margin-top: 0; }
-.nav-item {
-  display: block;
-  width: 100%;
-  padding: 12px;
-  margin-bottom: 10px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  text-align: left;
-  color: #243b30;
-  font: inherit;
-  cursor: pointer;
-}
-.nav-item.active { background: #146c43; color: white; }
-.dashboard-content { min-width: 0; }
-.info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-.info-card { background: #f1f8f4; border-radius: 12px; padding: 18px; overflow-wrap: anywhere; }
-.info-card h3 { color: #146c43; margin-top: 0; }
-.account-summary { margin-bottom: 20px; }
-.temp-password { font-size: 18px; letter-spacing: 1px; background: #fff; padding: 8px 12px; border-radius: 8px; display: inline-block; }
-.patient-form { margin-top: 18px; }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
-select, textarea {
-  display: block; box-sizing: border-box; width: 100%; padding: 12px;
-  border: 1px solid #ccc; border-radius: 8px; background: white;
-  color: #243b30; font: inherit;
+/* Styles for the Patients, Calculator and My profile content. Colours come from the theme tokens in main.css. */
+h2 { margin: 0 0 6px; color: var(--foreground); font-size: 22px; font-weight: 600; }
+h3 { margin: 0 0 8px; color: var(--foreground); font-size: 15px; font-weight: 600; }
+small { color: var(--muted-foreground); display: block; margin-top: 6px; }
+label { display: block; margin-bottom: 6px; color: var(--foreground); font-weight: 500; }
+input, select, textarea {
+  display: block; box-sizing: border-box; width: 100%; padding: 10px 12px;
+  border: 1px solid var(--input); border-radius: 8px; background: #fff;
+  color: var(--foreground); font: inherit;
 }
 textarea { resize: vertical; }
-select:focus, textarea:focus { border-color: #146c43; outline: 2px solid #d0e8d8; }
-.form-actions { display: flex; gap: 12px; flex-wrap: wrap; }
-.save-profile { width: auto; }
-.secondary-button { border: 1px solid #146c43; border-radius: 8px; padding: 12px 18px; background: #fff; color: #146c43; cursor: pointer; font: inherit; }
-.secondary-button:disabled { opacity: .6; cursor: wait; }
-@media (max-width: 700px) {
-  .form-grid { grid-template-columns: 1fr; }
-  .dashboard-layout, .info-grid { grid-template-columns: 1fr; }
-  .dashboard-header { align-items: flex-start; flex-direction: column; }
-  .logout-button { width: 100%; }
-  .card { padding: 22px; }
-}
-.patient-list { display: grid; gap: 12px; margin-top: 18px; }
-.patient-list-item { display: flex; justify-content: space-between; gap: 16px; align-items: center; }
-.patient-list-item h3 { margin-bottom: 10px; }
-.patient-detail { margin-top: 20px; border: 1px solid #bbdccc; }
-.empty-state { margin-top: 18px; color: #666; }
-@media (max-width: 700px) { .patient-list-item { flex-direction: column; align-items: stretch; } }
+input:focus, select:focus, textarea:focus { border-color: var(--ring); outline: 2px solid var(--accent); outline-offset: 0; }
+
 </style>
