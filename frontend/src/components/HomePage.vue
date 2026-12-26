@@ -40,7 +40,7 @@ const patientCount = computed(() => (props.roster ?? []).length)
           <li v-for="item in sortedRoster" :key="item.patient_id">
             <button
               type="button"
-              class="flex w-full items-center gap-3 rounded-lg py-3 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              class="flex w-full items-center gap-3 rounded-lg py-3 text-left transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               @click="emit('open-patient', item.patient_id)"
             >
               <span class="grid size-9 flex-none place-items-center rounded-full bg-accent text-sm font-semibold text-accent-foreground">

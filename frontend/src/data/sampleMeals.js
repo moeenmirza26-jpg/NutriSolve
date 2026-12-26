@@ -10,6 +10,7 @@ import fruitbowl from '@/assets/food/fruitbowl.jpg'
 import chaat from '@/assets/food/chaat.jpg'
 import lobia from '@/assets/food/lobia.jpg'
 import pear from '@/assets/food/pear.jpg'
+import chanapeanut from '@/assets/food/chanapeanut.jpg'
 
 export const weekDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 export const slotNames = ['Breakfast', 'Lunch', 'Snack', 'Dinner']
@@ -46,8 +47,17 @@ function mealFor(day, slot) {
   return meals[day % meals.length]
 }
 
-// 7 days, each with 4 meals in slot order.
-export const sampleWeek = weekDays.map((_, day) => slotNames.map((_, slot) => mealFor(day, slot)))
+// The landing page's hero shows one meal with peanuts. It is flagged, then swapped for a safe one.
+export const SWAP_CELL = { day: 2, slot: 2 } // Wednesday, snack
+const peanutMeal = { name: 'Roasted chana and peanut mix', kcal: 325, img: chanapeanut, contains: 'peanuts' }
+const safeMeal = { name: 'Pear and cheese', kcal: 320, img: pear }
+
+const isSwapCell = (day, slot) => day === SWAP_CELL.day && slot === SWAP_CELL.slot
+const base = weekDays.map((_, day) => slotNames.map((_, slot) => mealFor(day, slot)))
+
+// The week before and after the swap. Both are 7 days, each with 4 meals in slot order.
+export const sampleWeekBefore = base.map((row, day) => row.map((meal, slot) => (isSwapCell(day, slot) ? peanutMeal : meal)))
+export const sampleWeek = base.map((row, day) => row.map((meal, slot) => (isSwapCell(day, slot) ? safeMeal : meal)))
 
 // The sample day shown on phones: Thursday.
 export const sampleDayName = 'Thursday'
