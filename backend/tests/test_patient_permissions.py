@@ -68,6 +68,7 @@ class PatientPermissionTests(unittest.TestCase):
         synthetic_profile = {
             "user_id": self.patient_id,
             "full_name": "Synthetic Patient",
+            "patient_number": 1,
             "date_of_birth": None,
             "height_cm": None,
             "weight_kg": None,

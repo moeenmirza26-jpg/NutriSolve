@@ -21,3 +21,8 @@ export function authError(status, detail, registering) {
   }
   return typeof detail === 'string' ? detail : 'Request failed. Please try again.'
 }
+export function newPasswordError(password, confirm) {
+  if (password.length < 8 || password.length > 128 || !/[A-Z]/.test(password) || !/[\p{P}\p{S}]/u.test(password)) return passwordHint
+  if (password !== confirm) return 'The new passwords do not match.'
+  return ''
+}

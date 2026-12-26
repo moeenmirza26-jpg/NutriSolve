@@ -8,12 +8,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 import os
+import secrets
+import string
 import unicodedata
 
 import jwt
 import psycopg
 from dotenv import dotenv_values
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt.exceptions import InvalidTokenError
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -27,6 +29,34 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 _passwords = PasswordHash.recommended()
 _bearer = HTTPBearer(auto_error=False)
 _TOKEN_TTL_MINUTES = 30
+
+
+PASSWORD_RULE_MESSAGE = "Use at least 8 characters, one uppercase letter and one special character (such as !, @ or #)."
+
+
+def check_password_rules(value: str) -> str:
+    if not any("A" <= c <= "Z" for c in value) or not any(unicodedata.category(c)[0] in "PS" for c in value):
+        raise ValueError(PASSWORD_RULE_MESSAGE)
+    return value
+
+
+def hash_password(password: str) -> str:
+    return _passwords.hash(password)
+
+
+def generate_temporary_password(length: int = 14) -> str:
+    """Random password that satisfies the same rules as registration. Shown once, never stored in plain text."""
+    alphabet = string.ascii_letters + string.digits
+    specials = "!@#$%&*?"
+    while True:
+        chars = [secrets.choice(alphabet) for _ in range(length)]
+        chars[secrets.randbelow(length)] = secrets.choice(specials)
+        candidate = "".join(chars)
+        try:
+            check_password_rules(candidate)
+        except ValueError:
+            continue
+        return candidate
 
 
 class EmailPayload(BaseModel):
@@ -49,9 +79,7 @@ class RegisterPayload(EmailPayload):
     @field_validator("password")
     @classmethod
     def password_rules(cls, value):
-        if not any("A" <= c <= "Z" for c in value) or not any(unicodedata.category(c)[0] in "PS" for c in value):
-            raise ValueError("Use at least 8 characters, one uppercase letter and one special character (such as !, @ or #).")
-        return value
+        return check_password_rules(value)
     # No role property: visitors may only create patient accounts.
 
 
@@ -60,16 +88,34 @@ class LoginPayload(EmailPayload):
     password: str
 
 
+class ChangePasswordPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def new_password_rules(cls, value):
+        return check_password_rules(value)
+
+
 class PublicUser(BaseModel):
     id: UUID
     full_name: str
     email: EmailStr
     role: str
+    patient_number: int | None = None
+    must_change_password: bool = False
 
 
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    must_change_password: bool = False
+
+
+# While must_change_password is set, only these endpoints work.
+PASSWORD_CHANGE_EXEMPT_PATHS = {"/auth/me", "/auth/change-password"}
 
 
 def _secret() -> str:
@@ -116,7 +162,10 @@ def unauthorized() -> HTTPException:
 
 
 def public_user(row: dict) -> dict:
-    return {key: row[key] for key in ("id", "full_name", "email", "role")}
+    out = {key: row[key] for key in ("id", "full_name", "email", "role")}
+    out["patient_number"] = row.get("patient_number")
+    out["must_change_password"] = bool(row.get("must_change_password", False))
+    return out
 
 
 @router.post("/register", response_model=PublicUser, status_code=status.HTTP_201_CREATED)
@@ -132,9 +181,9 @@ def register(payload: RegisterPayload):
         with connect() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    """INSERT INTO auth_users (id, full_name, email, password_hash, role)
-                       VALUES (%s, %s, %s, %s, 'patient')
-                       RETURNING id, full_name, email, role""",
+                    """INSERT INTO auth_users (id, full_name, email, password_hash, role, patient_number)
+                       VALUES (%s, %s, %s, %s, 'patient', nextval('patient_number_seq'))
+                       RETURNING id, full_name, email, role, patient_number, must_change_password""",
                     (user_id, full_name, email, password_hash),
                 )
                 row = cur.fetchone()
@@ -148,31 +197,38 @@ def login(payload: LoginPayload):
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                "SELECT id, password_hash, is_active FROM auth_users WHERE LOWER(email) = %s",
+                "SELECT id, password_hash, is_active, must_change_password FROM auth_users WHERE LOWER(email) = %s",
                 (str(payload.email).strip().lower(),),
             )
             user = cur.fetchone()
     if user is None or not user["is_active"] or not _passwords.verify(payload.password, user["password_hash"]):
         raise unauthorized()
-    return TokenResponse(access_token=create_access_token(user["id"]))
+    return TokenResponse(
+        access_token=create_access_token(user["id"]),
+        must_change_password=bool(user["must_change_password"]),
+    )
 
 
-def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)):
+def current_user(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)):
     if credentials is None:
         raise unauthorized()
     try:
         user_id = decode_access_token(credentials.credentials)
     except (InvalidTokenError, ValueError, TypeError):
         raise unauthorized()
+    # Read on every request, so a password change takes effect immediately.
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                "SELECT id, full_name, email, role, is_active FROM auth_users WHERE id = %s",
+                """SELECT id, full_name, email, role, is_active, patient_number, must_change_password
+                   FROM auth_users WHERE id = %s""",
                 (user_id,),
             )
             user = cur.fetchone()
     if user is None or not user["is_active"]:
         raise unauthorized()
+    if user["must_change_password"] and request.url.path not in PASSWORD_CHANGE_EXEMPT_PATHS:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Password change required before continuing")
     return user
 
 
@@ -193,3 +249,21 @@ def me(user: dict = Depends(current_user)):
 def dietitian_check(user: dict = Depends(require_roles("dietitian", "admin"))):
     # Demonstrates a protected endpoint; not a clinical-data endpoint.
     return {"status": "authorized", "role": user["role"]}
+
+
+@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+def change_password(payload: ChangePasswordPayload, user: dict = Depends(current_user)):
+    # Every role may change its own password. The first-login flag is cleared here.
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT password_hash FROM auth_users WHERE id = %s", (user["id"],))
+            row = cur.fetchone()
+            if row is None or not _passwords.verify(payload.current_password, row["password_hash"]):
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect")
+            if payload.new_password == payload.current_password:
+                raise HTTPException(422, "New password must be different from the current one")
+            cur.execute(
+                "UPDATE auth_users SET password_hash = %s, must_change_password = FALSE WHERE id = %s",
+                (_passwords.hash(payload.new_password), user["id"]),
+            )
+    return None

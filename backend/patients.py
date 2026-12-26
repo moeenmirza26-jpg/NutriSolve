@@ -6,13 +6,14 @@ A production health-data system needs clinical privacy/security review.
 """
 from datetime import date
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 
-from auth import current_user, require_roles
+from auth import EmailPayload, current_user, generate_temporary_password, hash_password, require_roles
 from database import connect
 
 router = APIRouter(prefix='/patients', tags=['Patient Profiles'])
@@ -75,6 +76,7 @@ class ProfileOut(BaseModel):
 
 class AssignedPatientOut(ProfileOut):
     full_name: str
+    patient_number: int
 
 
 _FIELDS = ('date_of_birth', 'height_cm', 'weight_kg', 'activity_level',
@@ -126,7 +128,7 @@ def upsert_my_profile(payload: ProfilePayload, user: dict = Depends(require_role
 def list_assigned_patient_profiles(user: dict = Depends(require_roles('dietitian'))):
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute('''SELECT p.user_id, u.full_name, p.date_of_birth, p.height_cm, p.weight_kg,
+            cur.execute('''SELECT p.user_id, u.full_name, u.patient_number, p.date_of_birth, p.height_cm, p.weight_kg,
                                   p.activity_level, p.dietary_goal, p.allergies, p.medical_conditions
                            FROM patient_profiles p
                            JOIN auth_users u ON u.id=p.user_id
@@ -141,7 +143,7 @@ def list_assigned_patient_profiles(user: dict = Depends(require_roles('dietitian
 def get_assigned_patient_profile(patient_id: UUID, user: dict = Depends(require_roles('dietitian'))):
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute('''SELECT p.user_id, u.full_name, p.date_of_birth, p.height_cm, p.weight_kg,
+            cur.execute('''SELECT p.user_id, u.full_name, u.patient_number, p.date_of_birth, p.height_cm, p.weight_kg,
                                   p.activity_level, p.dietary_goal, p.allergies, p.medical_conditions
                            FROM patient_profiles p
                            JOIN auth_users u ON u.id=p.user_id
@@ -209,6 +211,7 @@ def update_assigned_patient_profile(patient_id: UUID, payload: ProfilePayload,
 class RosterItem(BaseModel):
     patient_id: UUID
     full_name: str
+    patient_number: int
     has_profile: bool
 
 
@@ -217,7 +220,7 @@ def list_assigned_roster(user: dict = Depends(require_roles('dietitian'))):
     # Every assigned patient, including those without a profile yet (names only for them).
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute('''SELECT a.patient_id, u.full_name, (p.user_id IS NOT NULL) AS has_profile
+            cur.execute('''SELECT a.patient_id, u.full_name, u.patient_number, (p.user_id IS NOT NULL) AS has_profile
                            FROM dietitian_patient_assignments a
                            JOIN auth_users d ON d.id=a.dietitian_id AND d.role='dietitian' AND d.is_active
                            JOIN auth_users u ON u.id=a.patient_id AND u.role='patient' AND u.is_active
@@ -225,3 +228,48 @@ def list_assigned_roster(user: dict = Depends(require_roles('dietitian'))):
                            WHERE a.dietitian_id=%s
                            ORDER BY u.full_name''', (user['id'],))
             return cur.fetchall()
+
+
+class CreatePatientAccountPayload(ProfilePayload, EmailPayload):
+    full_name: str = Field(min_length=2, max_length=100)
+
+
+class CreatedPatientOut(BaseModel):
+    patient_id: UUID
+    patient_number: int
+    full_name: str
+    email: str
+    # Shown once to the dietitian. The patient must change it at first sign-in.
+    temporary_password: str
+
+
+@router.post('/accounts', response_model=CreatedPatientOut, status_code=status.HTTP_201_CREATED)
+def create_patient_account(payload: CreatePatientAccountPayload,
+                           user: dict = Depends(require_roles('dietitian'))):
+    # One transaction: account, profile and assignment to the calling dietitian only.
+    # The dietitian cannot choose another dietitian or an existing patient.
+    patient_id = uuid4()
+    full_name = payload.full_name.strip()
+    email = str(payload.email).strip().lower()
+    temporary_password = generate_temporary_password()
+    values = payload.model_dump()
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            try:
+                cur.execute('''INSERT INTO auth_users
+                                   (id, full_name, email, password_hash, role, patient_number, must_change_password)
+                               VALUES (%s,%s,%s,%s,'patient',nextval('patient_number_seq'),TRUE)
+                               RETURNING patient_number''',
+                            (patient_id, full_name, email, hash_password(temporary_password)))
+            except UniqueViolation:
+                raise HTTPException(status.HTTP_409_CONFLICT, 'An account with that email already exists')
+            patient_number = cur.fetchone()['patient_number']
+            cur.execute('''INSERT INTO patient_profiles
+                (user_id, date_of_birth, height_cm, weight_kg, activity_level,
+                 dietary_goal, allergies, medical_conditions)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)''',
+                (patient_id, *(values[field] for field in _FIELDS)))
+            cur.execute('''INSERT INTO dietitian_patient_assignments (dietitian_id, patient_id)
+                           VALUES (%s,%s)''', (user['id'], patient_id))
+    return CreatedPatientOut(patient_id=patient_id, patient_number=patient_number, full_name=full_name,
+                             email=email, temporary_password=temporary_password)

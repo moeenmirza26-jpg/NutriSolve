@@ -11,3 +11,7 @@ test('invalid sign-in email',()=>assert.equal(validateAuth('invalid','oldpasswor
 test('sign-in 422 regression',()=>assert.equal(authError(422,[{loc:['body','email'],msg:'invalid'}],false),'Enter a valid email address.'))
 test('sign-in 401',()=>assert.equal(authError(401,{},false),'Invalid email or password.'))
 test('sign-in uppercase API response',()=>assert.equal(authError(422,[{loc:['body','email'],msg:lowercaseMessage}],false),lowercaseMessage))
+import { newPasswordError } from '../src/authValidation.js'
+test('new password accepted when it meets the rules and matches', () => assert.equal(newPasswordError('Abcdefg!', 'Abcdefg!'), ''))
+test('new password confirmation mismatch', () => assert.equal(newPasswordError('Abcdefg!', 'Abcdefg?'), 'The new passwords do not match.'))
+test('new password rejected when weak', () => assert.notEqual(newPasswordError('weakpass', 'weakpass'), ''))
