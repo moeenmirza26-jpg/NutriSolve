@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import LandingPage from './components/LandingPage.vue'
-import { validateAuth, authError, passwordHint } from './authValidation.js'
+import { validateAuth, authError, passwordHint, newPasswordError } from './authValidation.js'
 
 // NutriSolve Sprint 1: authentication UI and role-aware navigation prototype.
 const landing = ref(window.location.pathname === '/')
@@ -75,12 +75,16 @@ const assignedError = ref('')
 const detailLoading = ref(false)
 const detailError = ref('')
 
-// KAN-13: dietitian create/edit form for assigned patient profiles.
-// editor.mode is 'create' (POST, new profile) or 'edit' (PUT, existing profile).
+// Dietitian editor for assigned patients. editor.mode:
+//   'account' - new patient account + profile (server generates the temporary password)
+//   'create'  - profile for an assigned patient who has none yet
+//   'edit'    - change an existing assigned patient's profile
 const editor = ref(null)
 const editorSaving = ref(false)
 const editorError = ref('')
 const editorNotice = ref('')
+// Shown once after an account is created. Cleared when the dietitian dismisses it.
+const temporaryPassword = ref(null)
 
 // KAN-43: every assigned patient by name, including patients without a profile yet.
 const roster = ref([])
@@ -125,6 +129,7 @@ function resetDietitianData() {
   selectedPatient.value = null
   assignedError.value = ''
   detailError.value = ''
+  temporaryPassword.value = null
   closeEditor()
 }
 
@@ -134,8 +139,21 @@ function closeEditor() {
   editorNotice.value = ''
 }
 
-function openCreateProfile(patientId = '') {
-  editor.value = { mode: 'create', patientId: String(patientId), form: emptyProfileForm() }
+function dismissTemporaryPassword() {
+  temporaryPassword.value = null
+}
+
+function openCreateAccount() {
+  editor.value = { mode: 'account', patientId: '', patientNumber: null, fullName: '', email: '', form: emptyProfileForm() }
+  editorError.value = ''
+  editorNotice.value = ''
+}
+
+function openCreateProfile(item) {
+  editor.value = {
+    mode: 'create', patientId: item.patient_id, patientNumber: item.patient_number,
+    fullName: item.full_name, email: '', form: emptyProfileForm(),
+  }
   editorError.value = ''
   editorNotice.value = ''
 }
@@ -144,8 +162,7 @@ function openEditProfile() {
   if (!selectedPatient.value) return
   const p = selectedPatient.value
   editor.value = {
-    mode: 'edit',
-    patientId: p.user_id,
+    mode: 'edit', patientId: p.user_id, patientNumber: p.patient_number, fullName: p.full_name, email: '',
     form: {
       date_of_birth: p.date_of_birth ?? '',
       height_cm: p.height_cm == null ? '' : String(p.height_cm),
@@ -160,17 +177,31 @@ function openEditProfile() {
   editorNotice.value = ''
 }
 
+function accountError(status, data) {
+  if (status === 401) return 'Session expired. Please sign in again.'
+  if (status === 403) return 'This account does not have dietitian access.'
+  if (status === 409) return 'An account with that email already exists.'
+  if (status === 422 && Array.isArray(data.detail)) {
+    if (data.detail.some((d) => d.loc?.includes('email'))) return 'Enter a valid email address in lowercase letters.'
+    if (data.detail.some((d) => d.loc?.includes('full_name'))) return 'Enter the patient\'s full name (2 to 100 characters).'
+  }
+  if (status === 422) return 'Check the date, height, weight and selected options.'
+  return typeof data.detail === 'string' ? data.detail : 'Could not create the patient account.'
+}
+
 async function saveAssignedProfile() {
   if (user.value?.role !== 'dietitian' || !accessToken.value || !editor.value || editorSaving.value) return
-  const { mode, form } = editor.value
-  const patientId = String(editor.value.patientId ?? '').trim()
-  if (!patientId) {
-    editorError.value = 'Enter the patient ID of an assigned patient.'
-    return
-  }
-  if (!UUID_PATTERN.test(patientId)) {
-    editorError.value = 'Patient ID must be the full ID (a UUID such as 1a2b3c4d-...). Use Create profile from the patient list to fill it in.'
-    return
+  const current = editor.value
+  const { mode, form } = current
+  if (mode === 'account') {
+    if (current.fullName.trim().length < 2) {
+      editorError.value = 'Enter the patient\'s full name.'
+      return
+    }
+    if (!current.email.trim()) {
+      editorError.value = 'Enter the patient\'s email address.'
+      return
+    }
   }
   const missingError = requiredProfileError(form)
   if (missingError) {
@@ -181,7 +212,29 @@ async function saveAssignedProfile() {
   editorError.value = ''
   editorNotice.value = ''
   try {
-    const response = await fetch(`/api/patients/assigned/${encodeURIComponent(patientId)}`, {
+    if (mode === 'account') {
+      const response = await fetch('/api/patients/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken.value}` },
+        body: JSON.stringify({
+          full_name: current.fullName.trim(),
+          email: current.email.trim(),
+          ...profileFormToPayload(form),
+        }),
+      })
+      const data = await readJsonResponse(response)
+      if (!response.ok) throw new Error(accountError(response.status, data))
+      editor.value = null
+      temporaryPassword.value = {
+        patientNumber: data.patient_number,
+        fullName: data.full_name,
+        password: data.temporary_password,
+      }
+      await loadAssignedPatients()
+      return
+    }
+
+    const response = await fetch(`/api/patients/assigned/${encodeURIComponent(current.patientId)}`, {
       method: mode === 'create' ? 'POST' : 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken.value}` },
       body: JSON.stringify(profileFormToPayload(form)),
@@ -189,21 +242,16 @@ async function saveAssignedProfile() {
     const data = await readJsonResponse(response)
     if (!response.ok) {
       if (response.status === 401) throw new Error('Session expired. Please sign in again.')
-      if (response.status === 403) throw new Error('This account does not have dietitian access.')
+      if (response.status === 403) throw new Error('This account does not have dietitian access or must change its password first.')
       if (response.status === 404) throw new Error('This patient is not assigned to you, or no profile exists for them yet.')
       if (response.status === 409) throw new Error('A profile already exists for this patient. Use Edit instead.')
-      if (response.status === 422) {
-        const badPatientId = Array.isArray(data.detail) && data.detail.some((d) => d.loc?.includes('patient_id'))
-        throw new Error(badPatientId
-          ? 'Patient ID must be the full ID from the patient list.'
-          : 'Check the date, height, weight and selected options.')
-      }
+      if (response.status === 422) throw new Error('Check the date, height, weight and selected options.')
       throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save patient profile.')
     }
     editor.value = null
     await loadAssignedPatients()
     // Write responses carry profile fields only; refetch so the patient's name is shown.
-    await viewAssignedPatient(patientId)
+    await viewAssignedPatient(current.patientId)
     editorNotice.value = mode === 'create' ? 'Patient profile created.' : 'Patient profile updated.'
   } catch (err) {
     editorError.value = err instanceof Error ? err.message : 'Could not save patient profile.'
@@ -321,8 +369,6 @@ const PROFILE_REQUIRED_FIELDS = [
   ['medical_conditions', 'medical conditions (enter None if none)'],
 ]
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
 function requiredProfileError(p) {
   const missing = PROFILE_REQUIRED_FIELDS
     .filter(([key]) => String(p[key] ?? '').trim() === '')
@@ -384,7 +430,50 @@ function selectSection(sectionId) {
 }
 
 
-const navigationItems = computed(() => {
+// Password change: forced when the server flags the account (dietitian-created patients), optional otherwise.
+const passwordForm = ref({ current: '', next: '', confirm: '' })
+const passwordError = ref('')
+const passwordNotice = ref('')
+const passwordSaving = ref(false)
+
+async function submitChangePassword() {
+  if (passwordSaving.value || !accessToken.value) return
+  passwordError.value = ''
+  passwordNotice.value = ''
+  const problem = newPasswordError(passwordForm.value.next, passwordForm.value.confirm)
+  if (problem) {
+    passwordError.value = problem
+    return
+  }
+  passwordSaving.value = true
+  try {
+    const response = await fetch('/api/auth/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken.value}` },
+      body: JSON.stringify({
+        current_password: passwordForm.value.current,
+        new_password: passwordForm.value.next,
+      }),
+    })
+    if (response.status === 204) {
+      passwordForm.value = { current: '', next: '', confirm: '' }
+      user.value = { ...user.value, must_change_password: false }
+      passwordNotice.value = 'Your password has been changed.'
+      return
+    }
+    const data = await readJsonResponse(response)
+    if (response.status === 401) throw new Error('Your session expired. Please sign in again.')
+    if (response.status === 400) throw new Error('The current password is incorrect.')
+    if (response.status === 422) throw new Error(typeof data.detail === 'string' ? data.detail : passwordHint)
+    throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not change the password.')
+  } catch (err) {
+    passwordError.value = err instanceof Error ? err.message : 'Could not change the password.'
+  } finally {
+    passwordSaving.value = false
+  }
+}
+
+const roleNavigation = computed(() => {
   switch (user.value?.role) {
     case 'dietitian':
       return [
@@ -407,6 +496,11 @@ const navigationItems = computed(() => {
       ]
   }
 })
+
+const navigationItems = computed(() => [
+  ...roleNavigation.value,
+  { id: 'password', label: 'Change Password' },
+])
 
 const sectionDescriptions = {
   plans: 'Dietitian meal plan reviews are planned for a later sprint.',
@@ -507,6 +601,9 @@ async function submitForm() {
 }
 
 function logout() {
+  passwordForm.value = { current: '', next: '', confirm: '' }
+  passwordError.value = ''
+  passwordNotice.value = ''
   accessToken.value = ''
   user.value = null
   password.value = ''
@@ -580,7 +677,7 @@ function logout() {
         </header>
 
         <div class="dashboard-layout">
-          <nav class="sidebar" aria-label="Dashboard navigation">
+          <nav v-if="!user.must_change_password" class="sidebar" aria-label="Dashboard navigation">
             <h3>Navigation</h3>
             <button
               v-for="item in navigationItems"
@@ -596,7 +693,35 @@ function logout() {
           </nav>
 
           <main class="dashboard-content">
-            <div v-if="activeSection === 'overview'">
+            <div v-if="user.must_change_password || activeSection === 'password'">
+              <h2>{{ user.must_change_password ? 'Set a new password to continue' : 'Change Password' }}</h2>
+              <p class="subtitle">
+                {{ user.must_change_password
+                  ? 'Your dietitian created this account with a temporary password. Choose your own password before you continue.'
+                  : 'Choose a new password. Your current password is required.' }}
+              </p>
+              <form class="patient-form" @submit.prevent="submitChangePassword">
+                <div class="field">
+                  <label for="current-password-change">Current password</label>
+                  <input id="current-password-change" v-model="passwordForm.current" type="password" autocomplete="current-password" required />
+                </div>
+                <div class="field">
+                  <label for="new-password-change">New password</label>
+                  <input id="new-password-change" v-model="passwordForm.next" type="password" autocomplete="new-password" minlength="8" required />
+                  <small>{{ passwordHint }}</small>
+                </div>
+                <div class="field">
+                  <label for="confirm-password-change">Confirm new password</label>
+                  <input id="confirm-password-change" v-model="passwordForm.confirm" type="password" autocomplete="new-password" required />
+                </div>
+                <p v-if="passwordError" class="error" role="alert">{{ passwordError }}</p>
+                <p v-if="passwordNotice" class="success" role="status">{{ passwordNotice }}</p>
+                <button class="primary-button save-profile" type="submit" :disabled="passwordSaving">
+                  {{ passwordSaving ? 'Saving...' : 'Save New Password' }}
+                </button>
+              </form>
+            </div>
+            <div v-else-if="activeSection === 'overview'">
               <h2>
                 {{ user.role === 'dietitian' ? 'Dietitian Overview' : user.role === 'admin' ? 'Administrator Overview' : 'Patient Overview' }}
               </h2>
@@ -607,6 +732,7 @@ function logout() {
                   <p><strong>Name:</strong> {{ user.full_name }}</p>
                   <p><strong>Email:</strong> {{ user.email }}</p>
                   <p><strong>Role:</strong> {{ user.role }}</p>
+                  <p v-if="user.patient_number"><strong>Patient number:</strong> #{{ user.patient_number }}</p>
                 </section>
                 <section class="info-card">
                   <h3>System Status</h3>
@@ -621,7 +747,7 @@ function logout() {
                     <p><strong>Count:</strong> {{ roster.length }}</p>
                     <ul v-if="roster.length">
                       <li v-for="item in roster" :key="item.patient_id">
-                        {{ item.full_name }}<span v-if="!item.has_profile" class="subtitle"> (no profile yet)</span>
+                        {{ item.full_name }} (Patient #{{ item.patient_number }})<span v-if="!item.has_profile" class="subtitle"> - no profile yet</span>
                       </li>
                     </ul>
                     <p v-else class="empty-state">No assigned patients yet.</p>
@@ -636,35 +762,51 @@ function logout() {
                 <button class="secondary-button" type="button" :disabled="assignedLoading" @click="loadAssignedPatients">
                   {{ assignedLoading ? 'Refreshing...' : 'Refresh Assigned Patients' }}
                 </button>
-                <button class="primary-button save-profile" type="button" :disabled="editorSaving" @click="openCreateProfile()">
-                  Create Patient Profile
+                <button class="primary-button save-profile" type="button" :disabled="editorSaving" @click="openCreateAccount()">
+                  Create Patient Account
                 </button>
               </div>
+              <section v-if="temporaryPassword" class="info-card patient-detail" role="status">
+                <h3>Temporary password for Patient #{{ temporaryPassword.patientNumber }}</h3>
+                <p><strong>{{ temporaryPassword.fullName }}</strong> must choose a new password at first sign-in.</p>
+                <p><code class="temp-password">{{ temporaryPassword.password }}</code></p>
+                <p class="subtitle">Shown only once. Copy it now and give it to the patient. It is not stored and cannot be shown again.</p>
+                <button class="secondary-button" type="button" @click="dismissTemporaryPassword">I have copied it</button>
+              </section>
               <p v-if="editorNotice" class="success" role="status">{{ editorNotice }}</p>
               <section v-if="editor" class="info-card patient-detail" aria-live="polite">
-                <h3>{{ editor.mode === 'create' ? 'Create Patient Profile' : 'Edit Patient Profile' }}</h3>
+                <h3>{{ editor.mode === 'account' ? 'Create Patient Account' : editor.mode === 'create' ? 'Create Patient Profile' : 'Edit Patient Profile' }}</h3>
                 <p class="subtitle">Only patients assigned to you can be created or edited. Use synthetic test data only.</p>
                 <form class="patient-form" @submit.prevent="saveAssignedProfile">
-                  <div class="field">
-                    <label for="editor-patient-id">Patient ID</label>
-                    <input id="editor-patient-id" v-model.trim="editor.patientId" type="text" :readonly="editor.mode === 'edit'" required />
-                  </div>
+                  <template v-if="editor.mode === 'account'">
+                    <div class="form-grid">
+                      <div class="field">
+                        <label for="account-name">Full name</label>
+                        <input id="account-name" v-model="editor.fullName" type="text" maxlength="100" required />
+                      </div>
+                      <div class="field">
+                        <label for="account-email">Email address (lowercase)</label>
+                        <input id="account-email" v-model="editor.email" type="email" required />
+                      </div>
+                    </div>
+                  </template>
+                  <p v-else><strong>Patient #{{ editor.patientNumber }}</strong> - {{ editor.fullName }}</p>
                   <div class="form-grid">
                     <div class="field">
                       <label for="editor-birth-date">Date of Birth</label>
-                      <input id="editor-birth-date" required v-model="editor.form.date_of_birth" type="date" min="1900-01-01" :max="new Date().toISOString().slice(0, 10)" />
+                      <input id="editor-birth-date" v-model="editor.form.date_of_birth" type="date" min="1900-01-01" :max="new Date().toISOString().slice(0, 10)" required />
                     </div>
                     <div class="field">
                       <label for="editor-height">Height (cm)</label>
-                      <input id="editor-height" required v-model="editor.form.height_cm" type="number" min="50" max="250" step="0.1" placeholder="e.g. 175" />
+                      <input id="editor-height" v-model="editor.form.height_cm" type="number" min="50" max="250" step="0.1" placeholder="e.g. 175" required />
                     </div>
                     <div class="field">
                       <label for="editor-weight">Weight (kg)</label>
-                      <input id="editor-weight" required v-model="editor.form.weight_kg" type="number" min="10" max="400" step="0.1" placeholder="e.g. 70" />
+                      <input id="editor-weight" v-model="editor.form.weight_kg" type="number" min="10" max="400" step="0.1" placeholder="e.g. 70" required />
                     </div>
                     <div class="field">
                       <label for="editor-activity">Activity Level</label>
-                      <select id="editor-activity" required v-model="editor.form.activity_level">
+                      <select id="editor-activity" v-model="editor.form.activity_level" required>
                         <option value="">Select activity level</option>
                         <option value="sedentary">Sedentary</option>
                         <option value="light">Light</option>
@@ -675,7 +817,7 @@ function logout() {
                     </div>
                     <div class="field">
                       <label for="editor-goal">Dietary Goal</label>
-                      <select id="editor-goal" required v-model="editor.form.dietary_goal">
+                      <select id="editor-goal" v-model="editor.form.dietary_goal" required>
                         <option value="">Select dietary goal</option>
                         <option value="maintenance">Maintenance</option>
                         <option value="weight_loss">Weight loss</option>
@@ -686,16 +828,16 @@ function logout() {
                   </div>
                   <div class="field">
                     <label for="editor-allergies">Allergies (synthetic test data)</label>
-                    <textarea id="editor-allergies" required v-model="editor.form.allergies" rows="3" maxlength="2000" placeholder="Enter None if there are none"></textarea>
+                    <textarea id="editor-allergies" v-model="editor.form.allergies" rows="3" maxlength="2000" placeholder="Enter None if there are none" required></textarea>
                   </div>
                   <div class="field">
                     <label for="editor-conditions">Medical Conditions (synthetic test data)</label>
-                    <textarea id="editor-conditions" required v-model="editor.form.medical_conditions" rows="3" maxlength="2000" placeholder="Enter None if there are none"></textarea>
+                    <textarea id="editor-conditions" v-model="editor.form.medical_conditions" rows="3" maxlength="2000" placeholder="Enter None if there are none" required></textarea>
                   </div>
                   <p v-if="editorError" class="error" role="alert">{{ editorError }}</p>
                   <div class="form-actions">
                     <button class="primary-button save-profile" type="submit" :disabled="editorSaving">
-                      {{ editorSaving ? 'Saving...' : editor.mode === 'create' ? 'Create Profile' : 'Save Changes' }}
+                      {{ editorSaving ? 'Saving...' : editor.mode === 'account' ? 'Create Account' : editor.mode === 'create' ? 'Create Profile' : 'Save Changes' }}
                     </button>
                     <button class="secondary-button" type="button" :disabled="editorSaving" @click="closeEditor">Cancel</button>
                   </div>
@@ -710,7 +852,7 @@ function logout() {
                 <article v-for="item in roster" :key="item.patient_id" class="info-card patient-list-item">
                   <div>
                     <h3>{{ item.full_name }}</h3>
-                    <p class="subtitle">Patient ID: {{ item.patient_id }}</p>
+                    <p class="subtitle">Patient #{{ item.patient_number }}</p>
                     <template v-if="item.has_profile">
                       <p><strong>Dietary goal:</strong> {{ profileFor(item.patient_id)?.dietary_goal || 'Not provided' }}</p>
                       <p><strong>Meal plans:</strong> Not yet available (planned for a later sprint).</p>
@@ -720,7 +862,7 @@ function logout() {
                   <button v-if="item.has_profile" class="secondary-button" type="button" :disabled="detailLoading" @click="viewAssignedPatient(item.patient_id)">
                     View profile
                   </button>
-                  <button v-else class="primary-button save-profile" type="button" :disabled="editorSaving" @click="openCreateProfile(item.patient_id)">
+                  <button v-else class="primary-button save-profile" type="button" :disabled="editorSaving" @click="openCreateProfile(item)">
                     Create profile
                   </button>
                 </article>
@@ -730,7 +872,7 @@ function logout() {
               <p v-if="detailLoading" role="status">Loading selected profile...</p>
               <section v-if="selectedPatient" class="info-card patient-detail">
                 <h3>{{ selectedPatient.full_name }}</h3>
-                <p><strong>Patient ID:</strong> {{ selectedPatient.user_id }}</p>
+                <p><strong>Patient number:</strong> #{{ selectedPatient.patient_number }}</p>
                 <p><strong>Date of birth:</strong> {{ selectedPatient.date_of_birth || 'Not provided' }}</p>
                 <p><strong>Height (cm):</strong> {{ selectedPatient.height_cm ?? 'Not provided' }}</p>
                 <p><strong>Weight (kg):</strong> {{ selectedPatient.weight_kg ?? 'Not provided' }}</p>
@@ -790,6 +932,7 @@ function logout() {
               <p class="subtitle">Enter synthetic test information only. Your changes are stored in PostgreSQL.</p>
               <section class="info-card account-summary">
                 <p><strong>Account:</strong> {{ user.full_name }} ({{ user.email }})</p>
+                <p v-if="user.patient_number"><strong>Patient number:</strong> #{{ user.patient_number }}</p>
               </section>
 
               <p v-if="profileLoading" role="status">Loading profile...</p>
@@ -964,6 +1107,7 @@ small { color: #666; display: block; margin-top: 6px; }
 .info-card { background: #f1f8f4; border-radius: 12px; padding: 18px; overflow-wrap: anywhere; }
 .info-card h3 { color: #146c43; margin-top: 0; }
 .account-summary { margin-bottom: 20px; }
+.temp-password { font-size: 18px; letter-spacing: 1px; background: #fff; padding: 8px 12px; border-radius: 8px; display: inline-block; }
 .patient-form { margin-top: 18px; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
 select, textarea {

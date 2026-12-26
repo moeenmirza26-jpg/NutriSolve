@@ -44,7 +44,7 @@ class AuthValidationTests(unittest.TestCase):
     def test_legacy_hash_and_wrong_credentials(self):
         with patch('auth.connect') as connect, patch.dict(os.environ, {'NUTRISOLVE_JWT_SECRET':'synthetic-test-secret-only-1234567890'}):
             cursor = connect.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
-            cursor.fetchone.return_value = dict(id=uuid4(), is_active=True, password_hash=_passwords.hash('oldpassword'))
+            cursor.fetchone.return_value = dict(id=uuid4(), is_active=True, must_change_password=False, password_hash=_passwords.hash('oldpassword'))
             for password, status in [('oldpassword', 200), ('wrong', 401)]:
                 response = self.client.post('/auth/login', json=dict(email='patient@example.com', password=password))
                 self.assertEqual(response.status_code, status)
