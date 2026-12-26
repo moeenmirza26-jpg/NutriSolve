@@ -1,0 +1,8 @@
+<script setup>
+import {ref,onMounted,onBeforeUnmount} from 'vue';import {X} from 'lucide-vue-next'
+defineProps({title:String,wide:Boolean});const emit=defineEmits(['close']),el=ref(null);let from
+const key=e=>{if(e.key==='Escape')return emit('close');if(e.key!=='Tab')return;const f=[...el.value.querySelectorAll('button:not(:disabled),input,select,a[href]')],a=f[0],z=f[f.length-1];if(e.shiftKey&&document.activeElement===a){e.preventDefault();z.focus()}else if(!e.shiftKey&&document.activeElement===z){e.preventDefault();a.focus()}}
+onMounted(()=>{from=document.activeElement;addEventListener('keydown',key);(el.value.querySelector('input,select')||el.value.querySelector('button')).focus({preventScroll:true})});onBeforeUnmount(()=>{removeEventListener('keydown',key);from?.focus?.()})
+</script>
+<template><Teleport to="body"><div class="scr" @click.self="emit('close')"><section ref="el" role="dialog" aria-modal="true" :aria-label="title"><button class="x" aria-label="Close" @click="emit('close')"><X :size="18"/></button><slot name="top"/><div class="in"><h2 v-if="!$slots.top">{{title}}</h2><slot/></div></section></div></Teleport></template>
+<style scoped>.scr{position:fixed;inset:0;background:#0b2f2d66;z-index:20;animation:fd .15s}@keyframes fd{from{opacity:0}}section{position:absolute;right:0;top:0;bottom:0;width:min(420px,100%);background:#fff;overflow:auto;animation:sheet .22s ease-out}.x{position:absolute;right:12px;top:12px;width:36px;height:36px;border-radius:50%;background:#fff;display:grid;place-items:center;z-index:1}.x:hover{background:var(--secondary)}.in{padding:18px 22px 28px}h2{font-size:18px;font-weight:600;margin-bottom:14px;padding-right:40px}</style>

@@ -1,0 +1,1 @@
+<template><svg viewBox="0 0 28 28" width="26" height="26" aria-hidden="true"><circle cx="14" cy="14" r="13" fill="#fff"/><path d="M14 3a11 11 0 0 1 0 22Z" fill="#F2B63C"/><path d="M14 3a11 11 0 0 0-9.500 16.500L14 14Z" fill="#2FA79B"/><path d="M4.500 19.500A11 11 0 0 0 14 25V14Z" fill="#E0719F"/><circle cx="14" cy="14" r="3.600" fill="#0B4744"/></svg></template>
