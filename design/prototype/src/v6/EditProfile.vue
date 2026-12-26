@@ -1,0 +1,2 @@
+<script setup>import Sheet from './Sheet.vue';import ProfileForm from './ProfileForm.vue';import {toast,conflicts,first} from './data';const p=defineProps({p:Object}),emit=defineEmits(['close']);const done=()=>{const n=conflicts(p.p).length;toast(n?`Saved. ${n} meal${n>1?'s':''} in ${first(p.p)}’s plan ${n>1?'are':'is'} now unsafe.`:'Profile saved');emit('close')}</script>
+<template><Sheet title="Edit profile" @close="emit('close')"><ProfileForm :p="p.p" @done="done"/></Sheet></template>
