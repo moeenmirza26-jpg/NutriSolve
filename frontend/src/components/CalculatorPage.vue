@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import ActivityLevelSelect from '@/components/ActivityLevelSelect.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import AnimatedNumber from '@/components/AnimatedNumber.vue'
 import { activityLabel } from '@/lib/patientFormat'
 
 const props = defineProps({
@@ -101,7 +102,7 @@ const selectClass =
                 <p class="font-medium text-foreground">At rest</p>
                 <p class="text-sm text-muted-foreground">Mifflin–St Jeor equation</p>
               </div>
-              <p class="font-semibold text-foreground">{{ result.resting_energy_kcal }} kcal a day</p>
+              <p class="font-semibold text-foreground"><AnimatedNumber :value="result.resting_energy_kcal" /> kcal a day</p>
             </div>
             <div class="flex items-center justify-between gap-4 py-3">
               <div>
@@ -110,7 +111,7 @@ const selectClass =
                   Activity: {{ activityLabel(form.activity_level) }}, multiplied by {{ result.activity_multiplier }}
                 </p>
               </div>
-              <p class="text-2xl font-semibold text-foreground">{{ result.maintenance_energy_kcal }} kcal a day</p>
+              <p class="text-2xl font-semibold text-foreground"><AnimatedNumber :value="result.maintenance_energy_kcal" /> kcal a day</p>
             </div>
           </div>
           <p class="text-sm text-muted-foreground">Age group {{ result.age_group }}</p>
@@ -130,7 +131,7 @@ const selectClass =
               </div>
               <div class="relative mt-2 h-1.5 rounded-full bg-muted" aria-hidden="true">
                 <span
-                  class="absolute inset-y-0 rounded-full"
+                  class="calc-bar absolute inset-y-0 rounded-full"
                   :style="{ left: `${macro.low}%`, width: `${macro.high - macro.low}%`, background: macro.color }"
                 />
               </div>
@@ -158,3 +159,17 @@ const selectClass =
     </div>
   </section>
 </template>
+
+<style scoped>
+/* Bars grow from the left when a result appears. Transform only, so nothing shifts. */
+@media (prefers-reduced-motion: no-preference) {
+  .calc-bar {
+    transform-origin: left;
+    animation: calc-bar-grow 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  @keyframes calc-bar-grow {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+}
+</style>

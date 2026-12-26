@@ -6,6 +6,7 @@ export const photoCredits = [
   { title: 'Broccoli Dosa at Rasika West', author: 'ShashiBellamkonda', source: 'https://www.flickr.com/photos/drbeachvacation/14360061743' },
   { title: 'Tarka style daal', author: 'frank saptel', source: 'https://www.flickr.com/photos/saptel/6930313023' },
   { title: 'Palak paneer. Green with envy yet?', author: 'Vernon Chan', source: 'https://www.flickr.com/photos/vernieman/11100489576' },
+  { title: 'naked peanuts!', author: 'Stacy Spensley', source: 'https://www.flickr.com/photos/notahipster/4627547126' },
   { title: 'Goiaba, Guaiaba, Guava', author: 'Victoria Rachitzky Hoch', source: 'https://www.flickr.com/photos/viclic/270435530' },
   { title: 'yogurt bowl', author: 'Janine', source: 'https://www.flickr.com/photos/geishabot/5118039167' },
   { title: 'Chana masala and Dal pups at Whip In', author: 'Shrie Bradford Spangler', source: 'https://www.flickr.com/photos/lo_and_behold/7840343698' },

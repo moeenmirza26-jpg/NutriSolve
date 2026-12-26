@@ -2,7 +2,8 @@
 // The public landing page. It shows only what works today.
 // Anything not built yet is marked "Coming soon". The sample meals are fixed example data.
 import AppLogo from '@/components/AppLogo.vue'
-import { sampleDay, sampleDayKcal, sampleDayName, sampleWeek, slotNames, weekDays } from '@/data/sampleMeals'
+import { sampleDay, sampleDayKcal, sampleDayName, slotNames } from '@/data/sampleMeals'
+import SampleWeekAnimation from '@/components/SampleWeekAnimation.vue'
 import { photoCredits } from '@/data/photoCredits'
 
 const STEPS = [
@@ -28,6 +29,29 @@ const STEPS = [
   },
 ]
 
+// Fades a section in as it scrolls into view. Only moves opacity and transform, so the layout never shifts.
+// With reduced motion on, nothing is hidden at all.
+const vReveal = {
+  mounted(el) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) return
+    el.classList.add('reveal')
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          el.classList.add('is-visible')
+          observer.disconnect()
+        }
+      },
+      { threshold: 0.12 }
+    )
+    observer.observe(el)
+    el._revealObserver = observer
+  },
+  unmounted(el) {
+    el._revealObserver?.disconnect()
+  },
+}
+
 // Scrolls to a section on this page. Motion is off when the visitor asks for reduced motion.
 function goTo(event, id) {
   const target = document.getElementById(id)
@@ -39,11 +63,11 @@ function goTo(event, id) {
 }
 
 const primaryLink =
-  'inline-flex h-11 items-center justify-center rounded-lg bg-[#F2B63C] px-5 font-semibold text-[#2E2100] hover:bg-[#FFC857] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2B63C]'
+  'motion-safe:transition-transform motion-safe:hover:-translate-y-px motion-safe:active:scale-[0.98] inline-flex h-11 items-center justify-center rounded-lg bg-[#F2B63C] px-5 font-semibold text-[#2E2100] hover:bg-[#FFC857] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2B63C]'
 const tealLink =
-  'inline-flex h-11 items-center justify-center rounded-lg bg-primary px-5 font-semibold text-primary-foreground hover:bg-[#085350] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+  'motion-safe:transition-transform motion-safe:hover:-translate-y-px motion-safe:active:scale-[0.98] inline-flex h-11 items-center justify-center rounded-lg bg-primary px-5 font-semibold text-primary-foreground hover:bg-[#085350] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 const outlineLink =
-  'inline-flex h-11 items-center justify-center rounded-lg border border-white/40 px-5 font-semibold text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
+  'motion-safe:transition-transform motion-safe:hover:-translate-y-px motion-safe:active:scale-[0.98] inline-flex h-11 items-center justify-center rounded-lg border border-white/40 px-5 font-semibold text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
 const sectionLink =
   'rounded-md px-3 py-2 text-[15px] text-[#D6EAE7] hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white'
 const tag =
@@ -90,24 +114,17 @@ const tag =
             <span class="text-sm text-muted-foreground">Example meals for illustration, not a real patient’s plan.</span>
             <span class="ml-auto rounded-md bg-[#FFF3DA] px-2 py-0.5 text-xs font-semibold text-[#7A4B00]">Coming soon</span>
           </figcaption>
-          <div class="grid grid-cols-7 gap-1.5 sm:gap-2">
-            <div v-for="(day, dayIndex) in weekDays" :key="day" class="grid gap-1.5 sm:gap-2">
-              <span class="text-center text-xs font-semibold text-muted-foreground">{{ day }}</span>
-              <div v-for="(meal, slot) in sampleWeek[dayIndex]" :key="slotNames[slot]" class="aspect-square overflow-hidden rounded-md">
-                <img :src="meal.img" :alt="meal.name" loading="lazy" class="size-full object-cover" />
-              </div>
-            </div>
-          </div>
+          <SampleWeekAnimation />
         </figure>
       </div>
     </header>
 
     <main>
       <!-- Four steps -->
-      <section id="how" class="mx-auto max-w-[1160px] scroll-mt-4 px-6 py-20">
+      <section v-reveal id="how" class="mx-auto max-w-[1160px] scroll-mt-4 px-6 py-20">
         <h2 class="text-[34px] leading-tight font-semibold tracking-tight">You stay in charge of every plan</h2>
         <ol class="mt-10 grid gap-7 sm:grid-cols-2 lg:grid-cols-4">
-          <li v-for="(step, index) in STEPS" :key="step.title" class="border-t-2 border-primary pt-4">
+          <li v-for="(step, index) in STEPS" :key="step.title" class="border-t-2 border-primary pt-4 motion-safe:transition-transform motion-safe:hover:-translate-y-0.5">
             <h3 class="text-[17px] font-semibold">
               {{ index + 1 }}. {{ step.title }}
               <span v-if="step.soon" :class="tag">Coming soon</span>
@@ -118,7 +135,7 @@ const tag =
       </section>
 
       <!-- Allergy check: not built yet -->
-      <section id="allergies" class="scroll-mt-4 bg-[#E8F2F0] py-20">
+      <section v-reveal id="allergies" class="scroll-mt-4 bg-[#E8F2F0] py-20">
         <div class="mx-auto max-w-[1160px] px-6">
           <h2 class="text-[34px] leading-tight font-semibold tracking-tight">
             Try the allergy check
@@ -134,7 +151,7 @@ const tag =
       </section>
 
       <!-- Patient view: not built yet -->
-      <section id="patients" class="mx-auto grid max-w-[1160px] scroll-mt-4 gap-12 px-6 py-20 md:grid-cols-[360px_1fr] md:items-center">
+      <section v-reveal id="patients" class="mx-auto grid max-w-[1160px] scroll-mt-4 gap-12 px-6 py-20 md:grid-cols-[360px_1fr] md:items-center">
         <div class="mx-auto w-full max-w-[340px] rounded-[40px] bg-[#17302F] p-3">
           <div class="rounded-[30px] bg-[#F0F5F4] p-4">
             <p class="text-xl font-semibold">{{ sampleDayName }}</p>
@@ -160,7 +177,7 @@ const tag =
       </section>
 
       <!-- About -->
-      <section id="about" class="scroll-mt-4 bg-[#E8F2F0] py-20">
+      <section v-reveal id="about" class="scroll-mt-4 bg-[#E8F2F0] py-20">
         <div class="mx-auto max-w-[1160px] px-6">
           <h2 class="text-[34px] leading-tight font-semibold tracking-tight">About NutriSolve</h2>
           <p class="mt-4 max-w-[68ch] text-lg text-[#41605D]">
@@ -172,7 +189,7 @@ const tag =
       </section>
 
       <!-- Closing -->
-      <section class="bg-sidebar py-20 text-center text-white">
+      <section v-reveal class="bg-sidebar py-20 text-center text-white">
         <div class="mx-auto flex max-w-[1160px] flex-col items-center gap-6 px-6">
           <h2 class="text-[34px] leading-tight font-semibold tracking-tight">Start with the patient records</h2>
           <div class="flex flex-wrap justify-center gap-3">
@@ -183,7 +200,7 @@ const tag =
       </section>
 
       <!-- Photo credits -->
-      <section id="photo-credits" class="scroll-mt-4 mx-auto max-w-[1160px] px-6 py-16">
+      <section v-reveal id="photo-credits" class="scroll-mt-4 mx-auto max-w-[1160px] px-6 py-16">
         <h2 class="text-[22px] font-semibold">Photo credits</h2>
         <p class="mt-2 text-sm text-muted-foreground">
           Photos from Flickr under CC BY 2.0, cropped. Several show a similar dish rather than the exact meal named.
@@ -209,3 +226,18 @@ const tag =
     </footer>
   </div>
 </template>
+
+<style scoped>
+/* Scroll reveal. Shown only when the visitor has not asked for reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .reveal {
+    opacity: 0;
+    transform: translateY(16px);
+    transition: opacity 0.6s ease, transform 0.6s ease;
+  }
+  .reveal.is-visible {
+    opacity: 1;
+    transform: none;
+  }
+}
+</style>

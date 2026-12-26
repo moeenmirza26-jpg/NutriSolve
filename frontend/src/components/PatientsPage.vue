@@ -147,7 +147,7 @@ function allergyOf(row) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            <TableRow v-for="row in visibleRows" :key="row.patient_id" class="cursor-pointer" @click="emit('open', row.patient_id)">
+            <TableRow v-for="row in visibleRows" :key="row.patient_id" class="cursor-pointer transition-colors hover:bg-muted/50" @click="emit('open', row.patient_id)">
               <TableCell>
                 <div class="flex items-center gap-3">
                   <span class="grid size-9 flex-none place-items-center rounded-full bg-accent text-sm font-semibold text-accent-foreground" aria-hidden="true">
@@ -189,7 +189,7 @@ function allergyOf(row) {
         <li
           v-for="row in visibleRows"
           :key="row.patient_id"
-          class="rounded-xl border border-border bg-white p-4"
+          class="rounded-xl border border-border bg-white p-4 motion-safe:transition-shadow hover:shadow-sm"
         >
           <div class="flex items-start gap-3">
             <span class="grid size-10 flex-none place-items-center rounded-full bg-accent text-sm font-semibold text-accent-foreground" aria-hidden="true">
