@@ -10,6 +10,8 @@ const props = defineProps({
   roster: { type: Array, default: () => [] },
   rosterLoading: { type: Boolean, default: false },
   rosterError: { type: String, default: '' },
+  // True for a patient whose profile has loaded and is empty.
+  patientProfileMissing: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['open-patient', 'open-profile'])
@@ -56,6 +58,13 @@ const patientCount = computed(() => (props.roster ?? []).length)
         </ul>
         <p v-else class="mt-2 text-sm text-muted-foreground">No assigned patients yet.</p>
       </template>
+    </section>
+
+    <!-- Patient without a profile: fill it in first -->
+    <section v-else-if="role === 'patient' && patientProfileMissing" class="mt-5 rounded-xl border border-border bg-white p-5">
+      <h3 class="text-[15px] font-semibold text-foreground">Fill in your profile first</h3>
+      <p class="mt-1 text-sm text-muted-foreground">Add your details and allergies so your dietitian has them.</p>
+      <Button type="button" class="mt-4" @click="emit('open-profile')">Fill in my profile</Button>
     </section>
 
     <!-- Patient: plan not ready yet -->

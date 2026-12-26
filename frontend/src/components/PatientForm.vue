@@ -14,7 +14,7 @@ import NoneOrTextField from '@/components/NoneOrTextField.vue'
 import { GOAL_LABELS } from '@/lib/patientFormat'
 
 const props = defineProps({
-  // { mode: 'account' | 'create' | 'edit', patientId, patientNumber, fullName, email, form }
+  // { mode: 'account' | 'create' | 'edit' | 'self', patientId, patientNumber, fullName, email, form }
   editor: { type: Object, required: true },
   saving: { type: Boolean, default: false },
   // A server message, shown above the buttons.
@@ -34,11 +34,13 @@ const TITLES = {
   account: 'Add patient',
   create: 'Complete profile',
   edit: 'Edit profile',
+  self: 'My profile',
 }
 const BUTTONS = {
   account: 'Create account',
   create: 'Save profile',
   edit: 'Save changes',
+  self: 'Save changes',
 }
 
 const title = computed(() => TITLES[props.editor.mode] ?? 'Patient')

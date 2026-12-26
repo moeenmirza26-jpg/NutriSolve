@@ -11,6 +11,7 @@ import PatientsPage from './components/PatientsPage.vue'
 import PatientPage from './components/PatientPage.vue'
 import PatientForm from './components/PatientForm.vue'
 import CalculatorPage from './components/CalculatorPage.vue'
+import MyProfilePage from './components/MyProfilePage.vue'
 import TemporaryPasswordSheet from './components/TemporaryPasswordSheet.vue'
 import ActivityLevelSelect from './components/ActivityLevelSelect.vue'
 import NoneOrTextField from './components/NoneOrTextField.vue'
@@ -87,6 +88,11 @@ const profileLoading = ref(false)
 const profileSaving = ref(false)
 const profileError = ref('')
 const profileNotice = ref('')
+const profileSaveError = ref('')
+// The saved profile from the server, or null. profileLoaded is true once the server has answered, even when there is no profile.
+const myProfile = ref(null)
+const profileLoaded = ref(false)
+const myEditor = ref(null)
 
 // PB-035: dietitian dashboard. Only uses protected, assignment-scoped endpoints.
 const assignedPatients = ref([])
@@ -336,11 +342,12 @@ async function loadAssignedPatients() {
 }
 
 function clearPatientProfile() {
-  patientProfile.value = {
-    date_of_birth: '', height_cm: '', weight_kg: '',
-    activity_level: '', dietary_goal: '', allergies: '', allergies_none: false, medical_conditions: '', medical_conditions_none: false,
-  }
+  patientProfile.value = emptyProfileForm()
+  myProfile.value = null
+  profileLoaded.value = false
+  myEditor.value = null
   profileError.value = ''
+  profileSaveError.value = ''
   profileNotice.value = ''
 }
 
@@ -365,8 +372,9 @@ async function loadPatientProfile() {
       headers: { Authorization: `Bearer ${accessToken.value}` },
     })
     if (response.status === 404) {
-      clearPatientProfile()
-      profileNotice.value = 'No patient profile saved yet. Complete the form below.'
+      myProfile.value = null
+      patientProfile.value = emptyProfileForm()
+      profileLoaded.value = true
       return
     }
     const data = await readJsonResponse(response)
@@ -374,8 +382,11 @@ async function loadPatientProfile() {
       if (response.status === 401) throw new Error('Your session expired. Please log out and sign in again.')
       throw new Error(typeof data.detail === 'string' ? data.detail : 'Unable to load patient profile.')
     }
+    myProfile.value = data
+    profileLoaded.value = true
     mapPatientProfile(data)
   } catch (err) {
+    myProfile.value = null
     profileError.value = err instanceof Error ? err.message : 'Unable to load patient profile.'
   } finally {
     profileLoading.value = false
@@ -447,11 +458,11 @@ async function savePatientProfile() {
   if (user.value?.role !== 'patient' || !accessToken.value || profileSaving.value) return
   const missingError = requiredProfileError(patientProfile.value)
   if (missingError) {
-    profileError.value = missingError
+    profileSaveError.value = missingError
     return
   }
   profileSaving.value = true
-  profileError.value = ''
+  profileSaveError.value = ''
   profileNotice.value = ''
   try {
     const response = await fetch('/api/patients/me', {
@@ -468,19 +479,39 @@ async function savePatientProfile() {
       if (response.status === 422) throw new Error('Check the date, height, weight and selected options.')
       throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save profile.')
     }
+    myProfile.value = data
+    profileLoaded.value = true
     mapPatientProfile(data)
-    profileNotice.value = 'Patient profile saved successfully.'
+    myEditor.value = null
+    profileNotice.value = 'Your profile is saved.'
   } catch (err) {
-    profileError.value = err instanceof Error ? err.message : 'Could not save profile.'
+    profileSaveError.value = err instanceof Error ? err.message : 'Could not save profile.'
   } finally {
     profileSaving.value = false
   }
 }
+// Opens the same form for editing or for the first profile. The form fills from the saved profile.
+function openMyProfileEditor() {
+  if (myProfile.value) mapPatientProfile(myProfile.value)
+  else patientProfile.value = emptyProfileForm()
+  profileNotice.value = ''
+  profileSaveError.value = ''
+  myEditor.value = {
+    mode: 'self', patientId: '', patientNumber: user.value?.patient_number ?? null,
+    fullName: user.value?.full_name ?? '', email: '', form: patientProfile.value,
+  }
+}
+
+function closeMyEditor() {
+  myEditor.value = null
+  profileSaveError.value = ''
+}
+
 
 function selectSection(sectionId) {
   activeSection.value = sectionId
   if (sectionId === 'patients') openPatientId.value = null
-  if (sectionId === 'profile' && user.value?.role === 'patient') loadPatientProfile()
+  if ((sectionId === 'profile' || sectionId === 'overview') && user.value?.role === 'patient') loadPatientProfile()
   if (sectionId === 'patients' && user.value?.role === 'dietitian') loadAssignedPatients()
   if (sectionId === 'overview' && user.value?.role === 'dietitian') loadRoster()
 }
@@ -657,6 +688,7 @@ async function submitForm() {
     resetDietitianData()
     nutritionResult.value = null
     if (user.value.role === 'dietitian') loadRoster()
+    if (user.value.role === 'patient') loadPatientProfile()
     message.value = 'Login successful.'
   } catch (err) {
     accessToken.value = ''
@@ -737,6 +769,7 @@ function logout() {
         :roster="roster"
         :roster-loading="rosterLoading"
         :roster-error="rosterError"
+        :patient-profile-missing="profileLoaded && !myProfile"
         @open-patient="openPatientFromHome"
         @open-profile="selectSection('profile')"
       />
@@ -784,79 +817,25 @@ function logout() {
               />
             </div>
             <div v-else-if="activeSection === 'profile' && user.role === 'patient'">
-              <h2>My Patient Profile</h2>
-              <p class="subtitle">Your changes are stored in PostgreSQL.</p>
-              <section class="info-card account-summary">
-                <p><strong>Account:</strong> {{ user.full_name }} ({{ user.email }})</p>
-                <p v-if="user.patient_number"><strong>Patient number:</strong> #{{ user.patient_number }}</p>
-              </section>
-
-              <p v-if="profileLoading" role="status">Loading profile...</p>
-              <p v-if="profileError" class="error" role="alert">{{ profileError }}</p>
-              <p v-if="profileNotice" class="success" role="status">{{ profileNotice }}</p>
-
-              <form class="patient-form" @submit.prevent="savePatientProfile">
-                <div class="form-grid">
-                  <div class="field">
-                    <label for="birth-date">Date of Birth</label>
-                    <DateOfBirthPicker id="birth-date" v-model="patientProfile.date_of_birth" />
-                  </div>
-                  <div class="field">
-                    <label for="height">Height (cm)</label>
-                    <input id="height" required v-model="patientProfile.height_cm" type="number" min="50" max="250" step="0.1" placeholder="e.g. 175" />
-                  </div>
-                  <div class="field">
-                    <label for="weight">Weight (kg)</label>
-                    <input id="weight" required v-model="patientProfile.weight_kg" type="number" min="10" max="400" step="0.1" placeholder="e.g. 70" />
-                  </div>
-                  <div class="field">
-                    <label for="activity">Activity Level</label>
-                    <ActivityLevelSelect id="activity" :modelValue="patientProfile.activity_level" @update:modelValue="patientProfile.activity_level = $event" />
-                  </div>
-                  <div class="field">
-                    <label for="goal">Dietary Goal</label>
-                    <select id="goal" required v-model="patientProfile.dietary_goal">
-                      <option value="">Select dietary goal</option>
-                      <option value="maintenance">Maintenance</option>
-                      <option value="weight_loss">Weight loss</option>
-                      <option value="weight_gain">Weight gain</option>
-                      <option value="general_health">General health</option>
-                    </select>
-                  </div>
-                </div>
-                <div class="field">
-                  <NoneOrTextField
-                    id="allergies"
-                    label="Allergies"
-                    checkboxLabel="No known allergies"
-                    helper="List them, or tick the box if there are none."
-                    :textValue="patientProfile.allergies"
-                    :noneValue="patientProfile.allergies_none"
-                    @update:textValue="patientProfile.allergies = $event"
-                    @update:noneValue="patientProfile.allergies_none = $event"
-                  />
-                </div>
-                <div class="field">
-                  <NoneOrTextField
-                    id="medical-conditions"
-                    label="Medical Conditions"
-                    checkboxLabel="No known medical conditions"
-                    helper="Describe them, or tick the box if there are none."
-                    :textValue="patientProfile.medical_conditions"
-                    :noneValue="patientProfile.medical_conditions_none"
-                    @update:textValue="patientProfile.medical_conditions = $event"
-                    @update:noneValue="patientProfile.medical_conditions_none = $event"
-                  />
-                </div>
-                <div class="form-actions">
-                  <button class="primary-button save-profile" type="submit" :disabled="profileSaving || profileLoading">
-                    {{ profileSaving ? 'Saving...' : 'Save Patient Profile' }}
-                  </button>
-                  <button class="secondary-button" type="button" :disabled="profileSaving || profileLoading" @click="loadPatientProfile">
-                    Reload Saved Data
-                  </button>
-                </div>
-              </form>
+              <MyProfilePage
+                :profile="myProfile"
+                :name="user.full_name"
+                :patient-number="user.patient_number"
+                :loading="profileLoading || (!profileLoaded && !profileError)"
+                :error="profileError"
+                :notice="profileNotice"
+                @edit="openMyProfileEditor"
+                @fill="openMyProfileEditor"
+                @retry="loadPatientProfile"
+              />
+              <PatientForm
+                v-if="myEditor"
+                :editor="myEditor"
+                :saving="profileSaving"
+                :error="profileSaveError"
+                @save="savePatientProfile"
+                @close="closeMyEditor"
+              />
             </div>
       <EmptyState v-else :icon="emptyState.icon" :title="emptyState.title" :text="emptyState.text" />
     </AppShell>
