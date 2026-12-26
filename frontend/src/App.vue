@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import LandingPage from './components/LandingPage.vue'
+import AuthPage from './components/AuthPage.vue'
 import { validateAuth, authError, passwordHint, newPasswordError } from './authValidation.js'
 
 // NutriSolve Sprint 1: authentication UI and role-aware navigation prototype.
@@ -530,6 +531,11 @@ function switchMode() {
   password.value = ''
 }
 
+// The sign-in screen's logo goes back to the landing page, as the old "Back to home" link did.
+function goHome() {
+  window.location.assign('/')
+}
+
 async function readJsonResponse(response) {
   const text = await response.text()
   if (!text) throw new Error('The server returned an empty response. Check the backend and Vite proxy.')
@@ -618,6 +624,22 @@ function logout() {
 
 <template>
   <LandingPage v-if="landing && !user" />
+  <AuthPage
+    v-else-if="!user"
+    :mode="mode"
+    :full-name="fullName"
+    :email="email"
+    :password="password"
+    :loading="loading"
+    :error="error"
+    :message="message"
+    @update:fullName="fullName = $event"
+    @update:email="email = $event"
+    @update:password="password = $event"
+    @submit="submitForm"
+    @switch-mode="switchMode"
+    @home="goHome"
+  />
   <div v-else class="page">
     <div class="card" :class="{ 'dashboard-card': user }">
       <div class="logo">
@@ -625,49 +647,8 @@ function logout() {
         <p>AI-Based Personalized Meal Planning System</p>
       </div>
 
-      <div v-if="!user" class="auth-panel">
-        <a href="/">Back to home</a>
-        <h2>{{ mode === 'login' ? 'Welcome Back' : 'Create Account' }}</h2>
-        <p class="subtitle">
-          {{ mode === 'login' ? 'Sign in to continue' : 'Create a patient account' }}
-        </p>
 
-        <form novalidate @submit.prevent="submitForm">
-          <div v-if="mode === 'register'" class="field">
-            <label for="full-name">Full Name</label>
-            <input id="full-name" v-model.trim="fullName" type="text" autocomplete="name" required />
-          </div>
-          <div class="field">
-            <label for="email">Email Address</label>
-            <input id="email" v-model.trim="email" type="email" autocomplete="email" required />
-          </div>
-          <div class="field">
-            <label for="password">Password</label>
-            <input
-              id="password"
-              v-model="password"
-              type="password"
-              :autocomplete="mode === 'register' ? 'new-password' : 'current-password'"
-              :minlength="mode === 'register' ? 8 : undefined"
-              required
-            />
-            <small v-if="mode === 'register'">{{ passwordHint }}</small>
-          </div>
-          <p v-if="error" class="error" role="alert">{{ error }}</p>
-          <p v-if="message" class="success" role="status">{{ message }}</p>
-          <button class="primary-button" type="submit" :disabled="loading">
-            {{ loading ? 'Please wait...' : mode === 'login' ? 'Sign In' : 'Create Account' }}
-          </button>
-        </form>
-        <p class="switch">
-          {{ mode === 'login' ? "Don't have an account?" : 'Already have an account?' }}
-          <button class="text-button" type="button" :disabled="loading" @click="switchMode">
-            {{ mode === 'login' ? 'Register' : 'Sign In' }}
-          </button>
-        </p>
-      </div>
-
-      <div v-else class="dashboard">
+      <div class="dashboard">
         <header class="dashboard-header">
           <div>
             <h2>NutriSolve Dashboard</h2>
