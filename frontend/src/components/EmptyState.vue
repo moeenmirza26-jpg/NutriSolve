@@ -14,5 +14,6 @@ defineProps({
     </span>
     <h2 class="text-[22px] font-semibold text-foreground">{{ title }}</h2>
     <p class="text-sm text-muted-foreground">{{ text }}</p>
+    <slot />
   </section>
 </template>

@@ -3,6 +3,7 @@
 // Each option has a short explanation under its name. The closed box shows only the name.
 import { computed } from 'vue'
 import { Select, SelectContent, SelectItem, SelectItemText, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { ACTIVITY_OPTIONS } from '@/lib/patientFormat'
 
 const props = defineProps({
   id: { type: String, default: undefined },
@@ -12,13 +13,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue'])
 
-const options = [
-  { value: 'sedentary', label: 'Sedentary', description: 'Mostly sitting, such as a desk job, little or no exercise' },
-  { value: 'light', label: 'Light', description: 'Light exercise 1 to 3 days a week' },
-  { value: 'moderate', label: 'Moderate', description: 'Moderate exercise 3 to 5 days a week' },
-  { value: 'active', label: 'Active', description: 'Hard exercise 6 to 7 days a week' },
-  { value: 'very_active', label: 'Very active', description: 'Hard daily training or a physically demanding job' },
-]
+const options = ACTIVITY_OPTIONS
 
 const selectedLabel = computed(() => options.find((option) => option.value === props.modelValue)?.label ?? '')
 </script>

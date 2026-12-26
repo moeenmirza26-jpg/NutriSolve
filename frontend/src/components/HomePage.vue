@@ -12,7 +12,7 @@ const props = defineProps({
   rosterError: { type: String, default: '' },
 })
 
-const emit = defineEmits(['open-patients', 'open-profile'])
+const emit = defineEmits(['open-patient', 'open-profile'])
 
 // Patients without a profile come first, so the dietitian sees what needs doing.
 const sortedRoster = computed(() =>
@@ -39,7 +39,7 @@ const patientCount = computed(() => (props.roster ?? []).length)
             <button
               type="button"
               class="flex w-full items-center gap-3 rounded-lg py-3 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              @click="emit('open-patients')"
+              @click="emit('open-patient', item.patient_id)"
             >
               <span class="grid size-9 flex-none place-items-center rounded-full bg-accent text-sm font-semibold text-accent-foreground">
                 {{ initialsOf(item.full_name) }}
