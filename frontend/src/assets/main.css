@@ -1,0 +1,82 @@
+/* Figtree is loaded from the installed package, so the app needs no Google Fonts request. */
+@import "@fontsource-variable/figtree";
+
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn-vue/tailwind.css";
+
+/* Make dark: classes apply only inside a .dark element, not when the OS is in dark mode.
+   Without this line, Tailwind 4 follows the OS setting and the inputs get a grey fill. */
+@custom-variant dark (&:is(.dark *));
+
+/* Map design tokens to Tailwind utilities (for example bg-primary, text-muted-foreground). */
+@theme inline {
+  --font-sans: "Figtree Variable", system-ui, sans-serif;
+  --font-heading: var(--font-sans);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+/* Final colour values from design/prototype/src/v6/t.css. White background and cards. */
+:root {
+  --background: #FFFFFF;
+  --foreground: #17302F;
+  --card: #FFFFFF;
+  --card-foreground: #17302F;
+  --popover: #FFFFFF;
+  --popover-foreground: #17302F;
+  --primary: #0C6A66;
+  --primary-foreground: #FFFFFF;
+  --secondary: #EEF4F3;
+  --secondary-foreground: #17302F;
+  --muted: #F3F7F6;
+  --muted-foreground: #546967;
+  --accent: #DDF0ED;
+  --accent-foreground: #0A5450;
+  --destructive: #B3261E;
+  --destructive-soft: #FDEEEC;
+  --warning: #875300;
+  --warning-soft: #FFF3DA;
+  --border: #DDE6E4;
+  --input: #869694;
+  --ring: #0C6A66;
+  --radius: 0.625rem;
+  --sidebar: #0B4744;
+  --sidebar-foreground: #CFE4E1;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans;
+  }
+}
