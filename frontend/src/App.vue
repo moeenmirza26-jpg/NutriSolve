@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import LandingPage from './components/LandingPage.vue'
 import AuthPage from './components/AuthPage.vue'
 import AppShell from './components/AppShell.vue'
@@ -10,6 +10,7 @@ import DateOfBirthPicker from './components/DateOfBirthPicker.vue'
 import PatientsPage from './components/PatientsPage.vue'
 import PatientPage from './components/PatientPage.vue'
 import PatientForm from './components/PatientForm.vue'
+import CalculatorPage from './components/CalculatorPage.vue'
 import TemporaryPasswordSheet from './components/TemporaryPasswordSheet.vue'
 import ActivityLevelSelect from './components/ActivityLevelSelect.vue'
 import NoneOrTextField from './components/NoneOrTextField.vue'
@@ -35,6 +36,11 @@ const nutritionForm = ref({ age: 30, weight_kg: 70, height_cm: 175, equation_sex
 const nutritionResult = ref(null)
 const nutritionError = ref('')
 const nutritionBusy = ref(false)
+// An estimate never sits next to different inputs: changing any input clears the result and the old error.
+watch(nutritionForm, () => {
+  nutritionResult.value = null
+  nutritionError.value = ''
+}, { deep: true })
 async function estimateNutrition() {
   if (user.value?.role !== 'dietitian' || !accessToken.value) return
   nutritionBusy.value = true
@@ -769,44 +775,13 @@ function logout() {
               <TemporaryPasswordSheet :info="temporaryPassword" @done="dismissTemporaryPassword" />
             </div>
             <div v-else-if="activeSection === 'nutrition' && user.role === 'dietitian'">
-              <h2>Adult Nutrition Calculator</h2>
-              <p class="subtitle">PB-017 / PB-018 — educational estimates using synthetic adult data. Enter values manually; this does not read or change patient records.</p>
-              <form class="info-card" @submit.prevent="estimateNutrition">
-                <div class="profile-grid">
-                  <div class="field"><label for="nutrition-age">Age (19–78)</label>
-                    <input id="nutrition-age" v-model.number="nutritionForm.age" type="number" min="19" max="78" step="1" required /></div>
-                  <div class="field"><label for="nutrition-height">Height (cm)</label>
-                    <input id="nutrition-height" v-model.number="nutritionForm.height_cm" type="number" min="100" max="230" step="0.1" required /></div>
-                  <div class="field"><label for="nutrition-weight">Weight (kg)</label>
-                    <input id="nutrition-weight" v-model.number="nutritionForm.weight_kg" type="number" min="20" max="300" step="0.1" required /></div>
-                  <div class="field"><label for="nutrition-sex">Equation sex parameter</label>
-                    <select id="nutrition-sex" v-model="nutritionForm.equation_sex" required>
-                      <option value="male">Male equation</option><option value="female">Female equation</option>
-                    </select></div>
-                  <div class="field"><label for="nutrition-activity">Activity level</label>
-                    <select id="nutrition-activity" v-model="nutritionForm.activity_level" required>
-                      <option value="sedentary">Sedentary</option><option value="light">Light</option>
-                      <option value="moderate">Moderate</option><option value="active">Active</option>
-                      <option value="very_active">Very active</option>
-                    </select></div>
-                </div>
-                <p class="subtitle">The two equation parameters reflect the original Mifflin–St Jeor model; this prototype does not cover all individuals.</p>
-                <p v-if="nutritionError" class="error" role="alert">{{ nutritionError }}</p>
-                <button type="submit" class="primary-button" :disabled="nutritionBusy">{{ nutritionBusy ? 'Calculating…' : 'Calculate Estimate' }}</button>
-              </form>
-              <section v-if="nutritionResult" class="info-card patient-detail" aria-live="polite">
-                <h3>Estimated Daily Nutrition References</h3>
-                <p><strong>Age group:</strong> {{ nutritionResult.age_group }}</p>
-                <p><strong>Resting energy:</strong> {{ nutritionResult.resting_energy_kcal }} kcal/day</p>
-                <p><strong>Estimated maintenance energy:</strong> {{ nutritionResult.maintenance_energy_kcal }} kcal/day</p>
-                <p><strong>Carbohydrate AMDR:</strong> {{ nutritionResult.carbohydrates.minimum_g }}–{{ nutritionResult.carbohydrates.maximum_g }} g/day</p>
-                <p><strong>Protein AMDR:</strong> {{ nutritionResult.protein.minimum_g }}–{{ nutritionResult.protein.maximum_g }} g/day</p>
-                <p><strong>Fat AMDR:</strong> {{ nutritionResult.fat.minimum_g }}–{{ nutritionResult.fat.maximum_g }} g/day</p>
-                <p><strong>Fiber reference:</strong> {{ nutritionResult.fiber_reference_g }} g/day</p>
-                <p><strong>Adult carbohydrate RDA:</strong> {{ nutritionResult.carbohydrate_rda_g }} g/day</p>
-                <p><strong>Adult protein RDA:</strong> {{ nutritionResult.protein_rda_g }} g/day</p>
-                <p class="subtitle">{{ nutritionResult.warning }}</p>
-              </section>
+              <CalculatorPage
+                :form="nutritionForm"
+                :result="nutritionResult"
+                :error="nutritionError"
+                :busy="nutritionBusy"
+                @submit="estimateNutrition"
+              />
             </div>
             <div v-else-if="activeSection === 'profile' && user.role === 'patient'">
               <h2>My Patient Profile</h2>
