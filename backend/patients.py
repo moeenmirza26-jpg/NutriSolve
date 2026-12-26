@@ -4,7 +4,7 @@ Patient self-service profile CRUD and assigned-dietitian read access.
 No patient directory or appointment mechanism is exposed to untrusted users.
 A production health-data system needs clinical privacy/security review.
 """
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
@@ -316,3 +316,125 @@ def create_patient_account(payload: CreatePatientAccountPayload,
                            VALUES (%s,%s)""", (user['id'], patient_id))
     return CreatedPatientOut(patient_id=patient_id, patient_number=patient_number, full_name=full_name,
                              email=email, temporary_password=temporary_password)
+
+
+# KAN-92: food preferences and daily budget. The table is in patient_preferences_schema.sql.
+DietCode = Literal['no_restriction', 'vegetarian', 'no_beef', 'no_fish']
+FOOD_LIST_MAX_ITEMS = 30
+FOOD_ITEM_MAX_LENGTH = 50
+
+
+def _food_key(name: str) -> str:
+    """Ignores capitals and extra spaces, so 'Pork ' and 'pork' count as the same food."""
+    return ' '.join(name.split()).casefold()
+
+
+def _clean_food_list(items: list[str] | None, label: str) -> list[str]:
+    if items is None:
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in items:
+        name = raw.strip()
+        if not name:
+            raise ValueError(f'{label} cannot contain blank items')
+        if len(name) > FOOD_ITEM_MAX_LENGTH:
+            raise ValueError(f'{label} items must be {FOOD_ITEM_MAX_LENGTH} characters or fewer')
+        key = _food_key(name)
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(name)
+    if len(cleaned) > FOOD_LIST_MAX_ITEMS:
+        raise ValueError(f'{label} can have at most {FOOD_LIST_MAX_ITEMS} items')
+    return cleaned
+
+
+class FoodPreferencesPayload(BaseModel):
+    """PUT replaces the whole record, so all four fields are required. Null or an empty list is allowed."""
+    model_config = ConfigDict(extra='forbid')
+    diet_type: DietCode | None
+    liked_foods: list[str] | None
+    disliked_foods: list[str] | None
+    daily_budget_pkr: int | None = Field(ge=200, le=10000)
+
+    @model_validator(mode='after')
+    def check_lists(self):
+        liked = _clean_food_list(self.liked_foods, 'Liked foods')
+        disliked = _clean_food_list(self.disliked_foods, 'Disliked foods')
+        overlap = {_food_key(f) for f in liked} & {_food_key(f) for f in disliked}
+        if overlap:
+            raise ValueError('The same food cannot be both liked and disliked')
+        self.liked_foods = liked
+        self.disliked_foods = disliked
+        return self
+
+
+class FoodPreferencesOut(BaseModel):
+    patient_id: UUID | None = None
+    diet_type: str | None = None
+    liked_foods: list[str] = []
+    disliked_foods: list[str] = []
+    daily_budget_pkr: int | None = None
+    updated_at: datetime | None = None
+
+
+_SELECT_PREFERENCES = """SELECT patient_id, diet_type, liked_foods, disliked_foods, daily_budget_pkr, updated_at
+                         FROM patient_food_preferences WHERE patient_id=%s"""
+
+_UPSERT_PREFERENCES = """INSERT INTO patient_food_preferences
+                  (patient_id, diet_type, liked_foods, disliked_foods, daily_budget_pkr, updated_by, updated_at)
+                VALUES (%s, %s, %s::text[], %s::text[], %s, %s, NOW())
+                ON CONFLICT (patient_id) DO UPDATE SET
+                  diet_type=EXCLUDED.diet_type,
+                  liked_foods=EXCLUDED.liked_foods,
+                  disliked_foods=EXCLUDED.disliked_foods,
+                  daily_budget_pkr=EXCLUDED.daily_budget_pkr,
+                  updated_by=EXCLUDED.updated_by,
+                  updated_at=NOW()
+                RETURNING patient_id, diet_type, liked_foods, disliked_foods, daily_budget_pkr, updated_at"""
+
+
+def _read_preferences(patient_id: UUID) -> dict:
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(_SELECT_PREFERENCES, (patient_id,))
+            row = cur.fetchone()
+    # Nothing saved yet: 200 with empty values, not 404.
+    return row if row is not None else {'patient_id': None}
+
+
+def _write_preferences(patient_id: UUID, payload: FoodPreferencesPayload, saved_by: UUID) -> dict:
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(_UPSERT_PREFERENCES, (patient_id, payload.diet_type, payload.liked_foods,
+                                              payload.disliked_foods, payload.daily_budget_pkr, saved_by))
+            return cur.fetchone()
+
+
+@router.get('/me/preferences', response_model=FoodPreferencesOut)
+def get_my_preferences(user: dict = Depends(require_roles('patient'))):
+    return _read_preferences(user['id'])
+
+
+@router.put('/me/preferences', response_model=FoodPreferencesOut)
+def save_my_preferences(payload: FoodPreferencesPayload, user: dict = Depends(require_roles('patient'))):
+    return _write_preferences(user['id'], payload, user['id'])
+
+
+@router.get('/assigned/{patient_id}/preferences', response_model=FoodPreferencesOut)
+def get_assigned_preferences(patient_id: UUID, user: dict = Depends(require_roles('dietitian'))):
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            if not _is_assigned_patient(cur, user['id'], patient_id):
+                raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient not found')
+    return _read_preferences(patient_id)
+
+
+@router.put('/assigned/{patient_id}/preferences', response_model=FoodPreferencesOut)
+def save_assigned_preferences(patient_id: UUID, payload: FoodPreferencesPayload,
+                              user: dict = Depends(require_roles('dietitian'))):
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            if not _is_assigned_patient(cur, user['id'], patient_id):
+                raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient not found')
+    return _write_preferences(patient_id, payload, user['id'])
