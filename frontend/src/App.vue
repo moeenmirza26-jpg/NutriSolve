@@ -726,7 +726,7 @@ function logout() {
       />
             <div v-else-if="activeSection === 'patients' && user.role === 'dietitian'">
               <h2>Assigned Patients</h2>
-              <p class="subtitle">Profiles for patients explicitly assigned to your dietitian account. Synthetic data only.</p>
+              <p class="subtitle">Profiles for patients explicitly assigned to your dietitian account.</p>
               <div class="form-actions">
                 <button class="secondary-button" type="button" :disabled="assignedLoading" @click="loadAssignedPatients">
                   {{ assignedLoading ? 'Refreshing...' : 'Refresh Assigned Patients' }}
@@ -745,7 +745,7 @@ function logout() {
               <p v-if="editorNotice" class="success" role="status">{{ editorNotice }}</p>
               <section v-if="editor" class="info-card patient-detail" aria-live="polite">
                 <h3>{{ editor.mode === 'account' ? 'Create Patient Account' : editor.mode === 'create' ? 'Create Patient Profile' : 'Edit Patient Profile' }}</h3>
-                <p class="subtitle">Only patients assigned to you can be created or edited. Use synthetic test data only.</p>
+                <p class="subtitle">Only patients assigned to you can be created or edited.</p>
                 <form class="patient-form" @submit.prevent="saveAssignedProfile">
                   <template v-if="editor.mode === 'account'">
                     <div class="form-grid">
@@ -791,7 +791,7 @@ function logout() {
                   <div class="field">
                     <NoneOrTextField
                       id="editor-allergies"
-                      label="Allergies (synthetic test data)"
+                      label="Allergies"
                       checkboxLabel="No known allergies"
                       helper="List them, or tick the box if there are none."
                       :textValue="editor.form.allergies"
@@ -803,7 +803,7 @@ function logout() {
                   <div class="field">
                     <NoneOrTextField
                       id="editor-conditions"
-                      label="Medical Conditions (synthetic test data)"
+                      label="Medical Conditions"
                       checkboxLabel="No known medical conditions"
                       helper="Describe them, or tick the box if there are none."
                       :textValue="editor.form.medical_conditions"
@@ -907,7 +907,7 @@ function logout() {
             </div>
             <div v-else-if="activeSection === 'profile' && user.role === 'patient'">
               <h2>My Patient Profile</h2>
-              <p class="subtitle">Enter synthetic test information only. Your changes are stored in PostgreSQL.</p>
+              <p class="subtitle">Your changes are stored in PostgreSQL.</p>
               <section class="info-card account-summary">
                 <p><strong>Account:</strong> {{ user.full_name }} ({{ user.email }})</p>
                 <p v-if="user.patient_number"><strong>Patient number:</strong> #{{ user.patient_number }}</p>
@@ -949,7 +949,7 @@ function logout() {
                 <div class="field">
                   <NoneOrTextField
                     id="allergies"
-                    label="Allergies (synthetic test data)"
+                    label="Allergies"
                     checkboxLabel="No known allergies"
                     helper="List them, or tick the box if there are none."
                     :textValue="patientProfile.allergies"
@@ -961,7 +961,7 @@ function logout() {
                 <div class="field">
                   <NoneOrTextField
                     id="medical-conditions"
-                    label="Medical Conditions (synthetic test data)"
+                    label="Medical Conditions"
                     checkboxLabel="No known medical conditions"
                     helper="Describe them, or tick the box if there are none."
                     :textValue="patientProfile.medical_conditions"
