@@ -8,8 +8,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 import os
-import secrets
-import string
 import unicodedata
 
 import jwt
@@ -24,6 +22,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 
 from database import connect
+from invites import hash_token
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 _passwords = PasswordHash.recommended()
@@ -42,21 +41,6 @@ def check_password_rules(value: str) -> str:
 
 def hash_password(password: str) -> str:
     return _passwords.hash(password)
-
-
-def generate_temporary_password(length: int = 14) -> str:
-    """Random password that satisfies the same rules as registration. Shown once, never stored in plain text."""
-    alphabet = string.ascii_letters + string.digits
-    specials = "!@#$%&*?"
-    while True:
-        chars = [secrets.choice(alphabet) for _ in range(length)]
-        chars[secrets.randbelow(length)] = secrets.choice(specials)
-        candidate = "".join(chars)
-        try:
-            check_password_rules(candidate)
-        except ValueError:
-            continue
-        return candidate
 
 
 class EmailPayload(BaseModel):
@@ -266,4 +250,76 @@ def change_password(payload: ChangePasswordPayload, user: dict = Depends(current
                 "UPDATE auth_users SET password_hash = %s, must_change_password = FALSE WHERE id = %s",
                 (_passwords.hash(payload.new_password), user["id"]),
             )
+    return None
+
+
+# KAN-106: sign-in invites. Public, because the patient has no password yet.
+INVITE_NOT_VALID = "This link is not valid."
+INVITE_USED = "This link was already used."
+INVITE_EXPIRED = "This link has expired."
+
+
+class InviteTokenPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=1, max_length=200)
+
+
+class InviteAcceptPayload(InviteTokenPayload):
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def new_password_rules(cls, value):
+        return check_password_rules(value)
+
+
+class InviteCheckOut(BaseModel):
+    patient_first_name: str
+    dietitian_name: str | None
+
+
+_SELECT_INVITE = """SELECT i.patient_id, i.expires_at, i.accepted_at, u.is_active, u.full_name AS patient_name,
+                           (SELECT d.full_name FROM dietitian_patient_assignments a
+                            JOIN auth_users d ON d.id=a.dietitian_id
+                            WHERE a.patient_id=i.patient_id
+                            ORDER BY a.created_at, a.dietitian_id LIMIT 1) AS dietitian_name
+                    FROM patient_invites i
+                    JOIN auth_users u ON u.id=i.patient_id AND u.role='patient'
+                    WHERE i.token_hash=%s"""
+
+
+def _require_usable_invite(row: dict | None, now: datetime) -> None:
+    """Raises for an unknown, replaced, inactive, used or expired invite. Changes nothing."""
+    if row is None or not row["is_active"]:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, INVITE_NOT_VALID)
+    if row["accepted_at"] is not None:
+        raise HTTPException(status.HTTP_410_GONE, INVITE_USED)
+    if row["expires_at"] <= now:
+        raise HTTPException(status.HTTP_410_GONE, INVITE_EXPIRED)
+
+
+@router.post("/invite/check", response_model=InviteCheckOut)
+def check_invite(payload: InviteTokenPayload):
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(_SELECT_INVITE, (hash_token(payload.token),))
+            row = cur.fetchone()
+    _require_usable_invite(row, datetime.now(timezone.utc))
+    first_name = row["patient_name"].split()[0]
+    return InviteCheckOut(patient_first_name=first_name, dietitian_name=row["dietitian_name"])
+
+
+@router.post("/invite/accept", status_code=status.HTTP_204_NO_CONTENT)
+def accept_invite(payload: InviteAcceptPayload):
+    # The invite row is locked, then checked, so two requests with one link cannot both succeed.
+    password_hash = _passwords.hash(payload.new_password)
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(_SELECT_INVITE + " FOR UPDATE OF i", (hash_token(payload.token),))
+            row = cur.fetchone()
+            _require_usable_invite(row, datetime.now(timezone.utc))
+            cur.execute("UPDATE auth_users SET password_hash = %s, must_change_password = FALSE WHERE id = %s",
+                        (password_hash, row["patient_id"]))
+            cur.execute("UPDATE patient_invites SET accepted_at = NOW(), updated_at = NOW() WHERE patient_id = %s",
+                        (row["patient_id"],))
     return None

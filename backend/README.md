@@ -108,3 +108,61 @@ Allergen codes: `peanuts`, `tree_nuts`, `milk`, `eggs`, `wheat`, `fish`, `shellf
 - Duplicate allergen codes in one ingredient are removed.
 
 **First admin account:** run `create_admin.py` from the project root in the terminal. It asks for a name, email and password, and you type the password at the prompt.
+
+## Patient sign-in invites (for the app and the email step)
+
+A dietitian creates a patient account and the patient sets their own password through an emailed link. No password is ever returned by the API.
+
+**Endpoints**
+
+| Who | Method and path | What it does |
+|---|---|---|
+| Dietitian | `POST /patients/accounts` | Creates the account, profile and assignment, then emails the invite. Returns `invite_status`, never a password or link. |
+| Dietitian (assigned patient only) | `POST /patients/assigned/{patient_id}/invite` | Sends a fresh invite, optionally to a corrected `email`. The earlier link stops working. |
+| Dietitian | `GET /patients/roster` | Each patient now also has `email` and `invite_status`. |
+| Anyone (no sign-in) | `POST /auth/invite/check` | Body `{"token": "..."}`. Returns `patient_first_name` and `dietitian_name`. Changes nothing. |
+| Anyone (no sign-in) | `POST /auth/invite/accept` | Body `{"token": "...", "new_password": "..."}`. Returns 204. The patient then signs in normally. |
+
+**The link**
+
+`APP_BASE_URL` + `/invite#token=` + the token. The token is random, works once and lasts 48 hours. Only its SHA-256 hash is stored. Tokens and links are never logged or returned.
+
+**Invite status** (checked in this order)
+
+| Status | Meaning |
+|---|---|
+| `null` | No invite exists |
+| `accepted` | The patient has set a password |
+| `failed` | The email could not be sent. The account is kept, and the dietitian can resend. |
+| `expired` | The 48 hours have passed. Resend to get a new link. |
+| `pending` | Sent, not yet used, still valid |
+
+**Errors for check and accept**
+
+| Case | Status | Message |
+|---|---|---|
+| Unknown, replaced or inactive account | 404 | This link is not valid. |
+| Already used | 410 | This link was already used. |
+| Expired | 410 | This link has expired. |
+
+A token longer than 200 characters returns 422. None of these errors changes anything.
+
+**Rules**
+
+- The new password follows the usual rules: 8 to 128 characters, one uppercase letter and one special character. A weak password returns 422 and the invite stays unused.
+- Accepting an invite locks its row first, so two requests with one link cannot both succeed.
+- The resend endpoint never changes a password the patient has chosen. If the patient already accepted, it returns 409.
+- A dietitian can only send invites to their own assigned patients. Others get 404. Patients and admins get 403.
+- The account is created before the email is sent. If the email fails, the account stays and the response says `failed`.
+
+**Settings** (in the environment or `backend/.env`; placeholders are in `.env.example`)
+
+| Setting | Meaning |
+|---|---|
+| `SMTP_HOST` | Mail server host name |
+| `SMTP_PORT` | Port, usually 587 (STARTTLS) |
+| `SMTP_USERNAME` | Login and the sender address |
+| `SMTP_PASSWORD` | Login password. Never printed or logged. |
+| `APP_BASE_URL` | Address of the web app, used to build invite links |
+
+A missing setting makes the email fail with a message that names the setting only. Check the settings with `python send_test_email.py` in the terminal.
