@@ -296,6 +296,13 @@ def list_assigned_roster(user: dict = Depends(require_roles('dietitian'))):
 class CreatePatientAccountPayload(ProfilePayload, EmailPayload):
     full_name: str = Field(min_length=2, max_length=100)
 
+    @field_validator('full_name')
+    @classmethod
+    def name_has_two_characters_after_trimming(cls, value: str):
+        if len(value.strip()) < 2:
+            raise ValueError('Full name must contain at least two non-space characters')
+        return value
+
 
 class CreatedPatientOut(BaseModel):
     patient_id: UUID

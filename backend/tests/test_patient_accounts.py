@@ -79,6 +79,13 @@ class CreatePatientAccountTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         connect.assert_not_called()
 
+    def test_name_of_only_spaces_is_rejected_before_any_database_access(self):
+        self.as_role("dietitian")
+        with patch("patients.connect") as connect:
+            response = self.client.post("/patients/accounts", json={**ACCOUNT_BODY, "full_name": "   "})
+        self.assertEqual(response.status_code, 422)
+        connect.assert_not_called()
+
     def test_uppercase_email_is_rejected(self):
         self.as_role("dietitian")
         with patch("patients.connect") as connect:
