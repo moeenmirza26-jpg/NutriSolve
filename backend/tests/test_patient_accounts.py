@@ -17,7 +17,7 @@ from psycopg.errors import UniqueViolation
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import auth
-from auth import check_password_rules, create_access_token, generate_temporary_password, hash_password
+from auth import create_access_token, hash_password
 from patients import router as patients_router
 
 SECRET = "synthetic-test-secret-only-1234567890"
@@ -49,19 +49,6 @@ def mock_connection(fetchone=None, fetchall=None, execute_side_effect=None):
     return connection, cursor
 
 
-class TemporaryPasswordTests(unittest.TestCase):
-
-    def test_generated_passwords_meet_registration_rules(self):
-        for _ in range(200):
-            password = generate_temporary_password()
-            self.assertGreaterEqual(len(password), 8)
-            self.assertNotIn(" ", password)
-            check_password_rules(password)  # raises if a rule fails
-
-    def test_generated_passwords_are_not_repeated(self):
-        self.assertEqual(len({generate_temporary_password() for _ in range(50)}), 50)
-
-
 class CreatePatientAccountTests(unittest.TestCase):
 
     def setUp(self):
@@ -76,7 +63,7 @@ class CreatePatientAccountTests(unittest.TestCase):
         self.client.close()
 
     def as_role(self, role):
-        self.app.dependency_overrides[auth.current_user] = lambda: {"id": self.dietitian_id, "role": role}
+        self.app.dependency_overrides[auth.current_user] = lambda: {"id": self.dietitian_id, "role": role, "full_name": "Synthetic Dietitian"}
 
     def test_patient_cannot_create_accounts(self):
         self.as_role("patient")
@@ -102,18 +89,21 @@ class CreatePatientAccountTests(unittest.TestCase):
     def test_dietitian_creates_account_profile_and_self_assignment(self):
         self.as_role("dietitian")
         connection, cursor = mock_connection(fetchone={"patient_number": 10})
-        with patch("patients.connect", return_value=connection):
+        with patch("patients.connect", return_value=connection), \
+                patch("invites.connect", return_value=MagicMock()), \
+                patch("mailer.send_invite_email"):
             response = self.client.post("/patients/accounts", json=ACCOUNT_BODY)
 
         self.assertEqual(response.status_code, 201)
         body = response.json()
         self.assertEqual(body["patient_number"], 10)
         self.assertEqual(body["email"], ACCOUNT_BODY["email"])
-        self.assertTrue(body["temporary_password"])
-        check_password_rules(body["temporary_password"])
+        self.assertEqual(body["invite_status"], "pending")
+        # KAN-106: no password is returned any more; the patient sets one through the invite.
+        self.assertNotIn("temporary_password", body)
 
         statements = [c.args[0] for c in cursor.execute.call_args_list]
-        self.assertTrue(any("nextval('patient_number_seq')" in s and "TRUE" in s for s in statements))
+        self.assertTrue(any("nextval('patient_number_seq')" in s and "FALSE" in s for s in statements))
         self.assertTrue(any("INSERT INTO patient_profiles" in s for s in statements))
         assignment = [c for c in cursor.execute.call_args_list if "dietitian_patient_assignments" in c.args[0]]
         self.assertEqual(len(assignment), 1)

@@ -42,6 +42,11 @@ def _load_settings() -> dict:
     return settings
 
 
+def app_base_url() -> str:
+    """Address of the web app, used to build invite links. Raises MailError if the setting is missing."""
+    return _setting("APP_BASE_URL", dotenv_values(Path(__file__).with_name(".env")))
+
+
 def send_email(to: str, subject: str, body: str) -> None:
     """Send one plain text email over STARTTLS. Raises MailError on any failure."""
     settings = _load_settings()

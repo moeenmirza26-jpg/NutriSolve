@@ -47,8 +47,10 @@ class PatientRosterTests(unittest.TestCase):
     def test_roster_lists_patients_with_and_without_profiles(self):
         self.set_role("dietitian")
         rows = [
-            {"patient_id": uuid4(), "full_name": "Synthetic Ayesha", "patient_number": 1, "has_profile": True},
-            {"patient_id": uuid4(), "full_name": "Synthetic Bilal", "patient_number": 2, "has_profile": False},
+            {"patient_id": uuid4(), "full_name": "Synthetic Ayesha", "email": "ayesha@example.test",
+             "patient_number": 1, "has_profile": True, "sent": None, "accepted_at": None, "expires_at": None},
+            {"patient_id": uuid4(), "full_name": "Synthetic Bilal", "email": "bilal@example.test",
+             "patient_number": 2, "has_profile": False, "sent": None, "accepted_at": None, "expires_at": None},
         ]
         patch_connect, cursor = self.mock_db(rows)
         with patch_connect:

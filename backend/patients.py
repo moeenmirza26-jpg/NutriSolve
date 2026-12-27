@@ -4,18 +4,20 @@ Patient self-service profile CRUD and assigned-dietitian read access.
 No patient directory or appointment mechanism is exposed to untrusted users.
 A production health-data system needs clinical privacy/security review.
 """
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
+import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 
-from auth import EmailPayload, current_user, generate_temporary_password, hash_password, require_roles
+from auth import EmailPayload, current_user, hash_password, require_roles
 from database import connect
+from invites import InviteStatus, deliver_invite, invite_expiry, invite_status, new_invite_token
 
 router = APIRouter(prefix='/patients', tags=['Patient Profiles'])
 
@@ -254,8 +256,10 @@ def update_assigned_patient_profile(patient_id: UUID, payload: ProfilePayload,
 class RosterItem(BaseModel):
     patient_id: UUID
     full_name: str
+    email: str
     patient_number: int
     has_profile: bool
+    invite_status: InviteStatus | None = None
 
 
 @router.get('/roster', response_model=list[RosterItem])
@@ -263,14 +267,30 @@ def list_assigned_roster(user: dict = Depends(require_roles('dietitian'))):
     # Every assigned patient, including those without a profile yet (names only for them).
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("""SELECT a.patient_id, u.full_name, u.patient_number, (p.user_id IS NOT NULL) AS has_profile
+            cur.execute("""SELECT a.patient_id, u.full_name, u.email, u.patient_number,
+                                  (p.user_id IS NOT NULL) AS has_profile,
+                                  i.sent, i.accepted_at, i.expires_at
                            FROM dietitian_patient_assignments a
                            JOIN auth_users d ON d.id=a.dietitian_id AND d.role='dietitian' AND d.is_active
                            JOIN auth_users u ON u.id=a.patient_id AND u.role='patient' AND u.is_active
                            LEFT JOIN patient_profiles p ON p.user_id=a.patient_id
+                           LEFT JOIN patient_invites i ON i.patient_id=a.patient_id
                            WHERE a.dietitian_id=%s
                            ORDER BY u.full_name""", (user['id'],))
-            return cur.fetchall()
+            rows = cur.fetchall()
+    now = datetime.now(timezone.utc)
+    return [
+        {
+            'patient_id': row['patient_id'],
+            'full_name': row['full_name'],
+            'email': row['email'],
+            'patient_number': row['patient_number'],
+            'has_profile': row['has_profile'],
+            'invite_status': invite_status(expires_at=row['expires_at'], sent=row['sent'],
+                                           accepted_at=row['accepted_at'], now=now),
+        }
+        for row in rows
+    ]
 
 
 class CreatePatientAccountPayload(ProfilePayload, EmailPayload):
@@ -282,28 +302,31 @@ class CreatedPatientOut(BaseModel):
     patient_number: int
     full_name: str
     email: str
-    # Shown once to the dietitian. The patient must change it at first sign-in.
-    temporary_password: str
+    # No password is returned. The patient sets their own password through the invite link.
+    invite_status: InviteStatus | None
 
 
 @router.post('/accounts', response_model=CreatedPatientOut, status_code=status.HTTP_201_CREATED)
 def create_patient_account(payload: CreatePatientAccountPayload,
                            user: dict = Depends(require_roles('dietitian'))):
-    # One transaction: account, profile and assignment to the calling dietitian only.
+    # One transaction: account, profile, assignment to the calling dietitian only, and the invite.
     # The dietitian cannot choose another dietitian or an existing patient.
     patient_id = uuid4()
     full_name = payload.full_name.strip()
     email = str(payload.email).strip().lower()
-    temporary_password = generate_temporary_password()
     values = payload.model_dump()
+    token, token_hash = new_invite_token()
+    expires_at = invite_expiry()
+    # A random password nobody knows. It is never returned, and the invite replaces it.
+    unknown_password_hash = hash_password(secrets.token_urlsafe(32))
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             try:
                 cur.execute("""INSERT INTO auth_users
                                    (id, full_name, email, password_hash, role, patient_number, must_change_password)
-                               VALUES (%s,%s,%s,%s,'patient',nextval('patient_number_seq'),TRUE)
+                               VALUES (%s,%s,%s,%s,'patient',nextval('patient_number_seq'),FALSE)
                                RETURNING patient_number""",
-                            (patient_id, full_name, email, hash_password(temporary_password)))
+                            (patient_id, full_name, email, unknown_password_hash))
             except UniqueViolation:
                 raise HTTPException(status.HTTP_409_CONFLICT, 'An account with that email already exists')
             patient_number = cur.fetchone()['patient_number']
@@ -314,8 +337,60 @@ def create_patient_account(payload: CreatePatientAccountPayload,
                 (patient_id, *_params(values), values['allergens'], values['conditions']))
             cur.execute("""INSERT INTO dietitian_patient_assignments (dietitian_id, patient_id)
                            VALUES (%s,%s)""", (user['id'], patient_id))
+            cur.execute("""INSERT INTO patient_invites (patient_id, token_hash, expires_at, sent)
+                           VALUES (%s,%s,%s,FALSE)""", (patient_id, token_hash, expires_at))
+    # The transaction has committed and the connection is closed. Only now is the email sent.
+    sent = deliver_invite(patient_id, token, to=email, patient_name=full_name, dietitian_name=user['full_name'])
+    status_now = invite_status(expires_at=expires_at, sent=sent, accepted_at=None,
+                               now=datetime.now(timezone.utc))
     return CreatedPatientOut(patient_id=patient_id, patient_number=patient_number, full_name=full_name,
-                             email=email, temporary_password=temporary_password)
+                             email=email, invite_status=status_now)
+
+
+class InviteResendPayload(EmailPayload):
+    """Optional new email. Omit it to resend to the address already on the account."""
+    model_config = ConfigDict(extra='forbid')
+    email: EmailStr | None = None
+
+
+class InviteResendOut(BaseModel):
+    patient_id: UUID
+    email: str
+    invite_status: InviteStatus | None
+
+
+@router.post('/assigned/{patient_id}/invite', response_model=InviteResendOut)
+def send_patient_invite(patient_id: UUID, payload: InviteResendPayload,
+                        user: dict = Depends(require_roles('dietitian'))):
+    # Replaces the invite token, so an earlier link stops working. Never changes a password the patient chose.
+    token, token_hash = new_invite_token()
+    expires_at = invite_expiry()
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            if not _is_assigned_patient(cur, user['id'], patient_id):
+                raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient not found')
+            cur.execute("SELECT accepted_at FROM patient_invites WHERE patient_id=%s FOR UPDATE", (patient_id,))
+            invite = cur.fetchone()
+            if invite is None:
+                raise HTTPException(status.HTTP_409_CONFLICT, 'This patient has no invite to send')
+            if invite['accepted_at'] is not None:
+                raise HTTPException(status.HTTP_409_CONFLICT, 'This patient has already set a password')
+            if payload.email is not None:
+                new_email = str(payload.email).strip().lower()
+                try:
+                    cur.execute("UPDATE auth_users SET email=%s WHERE id=%s AND role='patient'",
+                                (new_email, patient_id))
+                except UniqueViolation:
+                    raise HTTPException(status.HTTP_409_CONFLICT, 'An account with that email already exists')
+            cur.execute("SELECT full_name, email FROM auth_users WHERE id=%s", (patient_id,))
+            patient = cur.fetchone()
+            cur.execute("""UPDATE patient_invites SET token_hash=%s, expires_at=%s, sent=FALSE, updated_at=NOW()
+                           WHERE patient_id=%s""", (token_hash, expires_at, patient_id))
+    sent = deliver_invite(patient_id, token, to=patient['email'], patient_name=patient['full_name'],
+                          dietitian_name=user['full_name'])
+    status_now = invite_status(expires_at=expires_at, sent=sent, accepted_at=None,
+                               now=datetime.now(timezone.utc))
+    return InviteResendOut(patient_id=patient_id, email=patient['email'], invite_status=status_now)
 
 
 # KAN-92: food preferences and daily budget. The table is in patient_preferences_schema.sql.
