@@ -4,6 +4,8 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { CalendarDays } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import EmptyState from '@/components/EmptyState.vue'
 import { initialsOf } from '@/lib/initials'
 import { activityLabel, ageFrom, answerView, bmiFrom, goalLabel, longDate } from '@/lib/patientFormat'
@@ -13,9 +15,14 @@ const props = defineProps({
   row: { type: Object, required: true },
   // Success message after a save, shown above the card.
   notice: { type: String, default: '' },
+  // KAN-106: the invite card. inviteBusy disables its buttons while a request is running.
+  inviteBusy: { type: Boolean, default: false },
+  inviteNotice: { type: String, default: '' },
+  inviteError: { type: String, default: '' },
 })
 
-const emit = defineEmits(['back', 'edit', 'complete'])
+// 'resend' sends the email as a string: '' means the address already on the account.
+const emit = defineEmits(['back', 'edit', 'complete', 'resend'])
 
 const title = ref(null)
 onMounted(() => nextTick(() => title.value?.focus()))
@@ -28,6 +35,20 @@ const bmi = computed(() => bmiFrom(profile.value?.height_cm, profile.value?.weig
 
 function valueOrNotSet(value, suffix = '') {
   return value ? `${value}${suffix}` : 'Not set'
+}
+
+// KAN-106: the invite card shows only while the invite needs attention. Accepted and missing invites hide it.
+const INVITE_TEXT = {
+  pending: 'Invite sent. The patient has not set a password yet.',
+  expired: 'This link has expired. Send a new invite to continue.',
+  failed: 'The invite email could not be sent. Resend to try again.',
+}
+const inviteText = computed(() => INVITE_TEXT[props.row.invite_status] ?? '')
+
+const changingEmail = ref(false)
+const newEmail = ref('')
+function sendToNewEmail() {
+  emit('resend', newEmail.value.trim())
 }
 </script>
 
@@ -103,6 +124,46 @@ function valueOrNotSet(value, suffix = '') {
         This patient has an account but no profile yet. Their goal, measurements and allergies appear here once it is complete.
       </p>
     </article>
+
+    <!-- Invite card -->
+    <section v-if="inviteText" class="mt-4 rounded-xl border border-border bg-white p-5" aria-labelledby="invite-card-title">
+      <h3 id="invite-card-title" class="text-[15px] font-semibold text-foreground">Sign-in invite</h3>
+      <p class="mt-1 text-sm text-foreground">{{ inviteText }}</p>
+      <p class="mt-2 text-sm text-muted-foreground">Email: <span class="break-all text-foreground">{{ row.email }}</span></p>
+
+      <p v-if="inviteNotice" class="mt-3 rounded-lg bg-accent px-3 py-2 text-sm text-accent-foreground" role="status">{{ inviteNotice }}</p>
+      <p v-if="inviteError" class="mt-3 rounded-lg bg-destructive-soft px-3 py-2.5 text-sm text-destructive" role="alert">{{ inviteError }}</p>
+
+      <div class="mt-4 flex flex-wrap gap-2">
+        <Button type="button" :disabled="inviteBusy" @click="emit('resend', '')">
+          {{ inviteBusy ? 'Sending...' : 'Resend invite' }}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          :disabled="inviteBusy"
+          aria-controls="change-invite-email"
+          :aria-expanded="changingEmail ? 'true' : 'false'"
+          @click="changingEmail = !changingEmail"
+        >
+          Change email
+        </Button>
+      </div>
+
+      <form v-if="changingEmail" id="change-invite-email" novalidate class="mt-4 grid gap-3 sm:max-w-sm" @submit.prevent="sendToNewEmail">
+        <div class="grid gap-1.5">
+          <Label for="new-invite-email">New email address</Label>
+          <Input
+            id="new-invite-email"
+            type="email"
+            autocomplete="off"
+            :model-value="newEmail"
+            @update:model-value="newEmail = $event"
+          />
+        </div>
+        <Button type="submit" :disabled="inviteBusy || !newEmail.trim()">Send to new email</Button>
+      </form>
+    </section>
 
     <!-- Meal plan card -->
     <section class="mt-4 rounded-xl border border-border bg-white">

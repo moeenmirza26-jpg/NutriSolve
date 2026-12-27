@@ -26,7 +26,7 @@ const emit = defineEmits(['update:current', 'update:next', 'update:confirm', 'su
     </h2>
     <p class="mt-1 text-sm text-muted-foreground">
       {{ forced
-        ? 'Your dietitian created this account with a temporary password. Choose your own password before you continue.'
+        ? 'Your dietitian set up this account. Choose your own password before you continue.'
         : 'Choose a new password. Your current password is required.' }}
     </p>
 

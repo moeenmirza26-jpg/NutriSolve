@@ -126,7 +126,7 @@ function keepEditing() {
           Patient #{{ editor.patientNumber }}, {{ editor.fullName }}
         </SheetDescription>
         <SheetDescription v-else class="text-sm text-muted-foreground">
-          The temporary password is shown once, after the account is created.
+          The patient gets an email with a link to set their own password.
         </SheetDescription>
       </SheetHeader>
 

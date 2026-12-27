@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import EmptyState from '@/components/EmptyState.vue'
 import { initialsOf } from '@/lib/initials'
 import { ageFrom, answerView, goalLabel } from '@/lib/patientFormat'
+import { inviteStatusLabel } from '@/invite.js'
 
 const props = defineProps({
   // Each row: { patient_id, full_name, patient_number, has_profile, profile }. profile is null without a profile.
@@ -61,6 +62,15 @@ function weightOf(row) {
 
 function allergyOf(row) {
   return answerView(row.profile?.allergies, row.has_profile)
+}
+
+// KAN-106: a small label for invites that need attention. Accepted and missing invites get no label.
+function inviteLabelOf(row) {
+  return inviteStatusLabel(row.invite_status)
+}
+
+function inviteToneOf(row) {
+  return row.invite_status === 'pending' ? 'bg-muted text-muted-foreground' : 'bg-warning-soft text-warning'
 }
 </script>
 
@@ -162,6 +172,11 @@ function allergyOf(row) {
                       {{ row.full_name }}
                     </button>
                     <span class="block text-sm text-muted-foreground">Patient #{{ row.patient_number }}, {{ ageOf(row) }}</span>
+                    <span
+                      v-if="inviteLabelOf(row)"
+                      class="mt-1 inline-block rounded-md px-2 py-0.5 text-xs font-medium"
+                      :class="inviteToneOf(row)"
+                    >{{ inviteLabelOf(row) }}</span>
                   </div>
                 </div>
               </TableCell>
@@ -204,6 +219,11 @@ function allergyOf(row) {
                 {{ row.full_name }}
               </button>
               <span class="block text-sm text-muted-foreground">Patient #{{ row.patient_number }}, {{ ageOf(row) }}</span>
+              <span
+                v-if="inviteLabelOf(row)"
+                class="mt-1 inline-block rounded-md px-2 py-0.5 text-xs font-medium"
+                :class="inviteToneOf(row)"
+              >{{ inviteLabelOf(row) }}</span>
               <span v-if="!row.has_profile" class="mt-2 inline-block rounded-md bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning">Complete profile</span>
             </div>
           </div>

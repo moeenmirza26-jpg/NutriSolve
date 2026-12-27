@@ -12,11 +12,13 @@ import PatientPage from './components/PatientPage.vue'
 import PatientForm from './components/PatientForm.vue'
 import CalculatorPage from './components/CalculatorPage.vue'
 import MyProfilePage from './components/MyProfilePage.vue'
-import TemporaryPasswordSheet from './components/TemporaryPasswordSheet.vue'
+import InviteSentSheet from './components/InviteSentSheet.vue'
+import InvitePage from './components/InvitePage.vue'
 import ActivityLevelSelect from './components/ActivityLevelSelect.vue'
 import NoneOrTextField from './components/NoneOrTextField.vue'
 import { House, Users, Calculator, CalendarDays, BookOpen, UserRound } from '@lucide/vue'
 import { validateAuth, authError, passwordHint, newPasswordError } from './authValidation.js'
+import { readInviteToken, inviteFailureState, resendErrorMessage, INVITE_UNREACHABLE_MESSAGE } from './invite.js'
 
 // NutriSolve Sprint 1: authentication UI and role-aware navigation prototype.
 const landing = ref(window.location.pathname === '/')
@@ -100,7 +102,7 @@ const assignedLoading = ref(false)
 const assignedError = ref('')
 
 // Dietitian editor for assigned patients. editor.mode:
-//   'account' - new patient account + profile (server generates the temporary password)
+//   'account' - new patient account + profile (the server then emails the patient an invite)
 //   'create'  - profile for an assigned patient who has none yet
 //   'edit'    - change an existing assigned patient's profile
 const editor = ref(null)
@@ -110,8 +112,24 @@ const editorNotice = ref('')
 const patientSearch = ref('')
 const patientFilter = ref('all')
 const openPatientId = ref(null)
-// Shown once after an account is created. Cleared when the dietitian dismisses it.
-const temporaryPassword = ref(null)
+// KAN-106: the invite result after an account is created. Shown in a sheet until the dietitian closes it.
+const inviteSent = ref(null)
+const inviteSentBusy = ref(false)
+const inviteSentError = ref('')
+// The patient page's invite card: which patient is busy, and the result for that card.
+const inviteBusyPatientId = ref(null)
+const inviteNotice = ref('')
+const inviteError = ref('')
+
+// KAN-106: the sign-in invite screen. The token is read once from the # part of the address, kept in memory,
+// and removed from the address bar.
+const inviteOpen = ref(window.location.pathname === '/invite')
+const inviteToken = ref(inviteOpen.value ? readInviteToken(window.location.hash) : '')
+if (inviteOpen.value) history.replaceState(null, '', '/invite')
+const invite = ref({ status: 'loading', firstName: '', dietitianName: '', error: '' })
+const invitePassword = ref('')
+const inviteConfirm = ref('')
+const inviteSaving = ref(false)
 
 // KAN-43: every assigned patient by name, including patients without a profile yet.
 const roster = ref([])
@@ -154,7 +172,10 @@ function resetDietitianData() {
   roster.value = []
   rosterError.value = ''
   assignedError.value = ''
-  temporaryPassword.value = null
+  inviteSent.value = null
+  inviteSentError.value = ''
+  inviteNotice.value = ''
+  inviteError.value = ''
   openPatientId.value = null
   patientSearch.value = ''
   patientFilter.value = 'all'
@@ -167,8 +188,9 @@ function closeEditor() {
   editorNotice.value = ''
 }
 
-function dismissTemporaryPassword() {
-  temporaryPassword.value = null
+function dismissInviteSent() {
+  inviteSent.value = null
+  inviteSentError.value = ''
 }
 
 function openCreateAccount() {
@@ -212,12 +234,16 @@ const openPatientRow = computed(() => patientRows.value.find((row) => row.patien
 
 function openPatient(patientId) {
   closeEditor()
+  inviteNotice.value = ''
+  inviteError.value = ''
   openPatientId.value = patientId
 }
 
 function closePatient() {
   openPatientId.value = null
   editorNotice.value = ''
+  inviteNotice.value = ''
+  inviteError.value = ''
 }
 
 function openPatientFromHome(patientId) {
@@ -282,11 +308,14 @@ async function saveAssignedProfile() {
       const data = await readJsonResponse(response)
       if (!response.ok) throw new Error(accountError(response.status, data))
       editor.value = null
-      temporaryPassword.value = {
+      inviteSent.value = {
+        patientId: data.patient_id,
         patientNumber: data.patient_number,
         fullName: data.full_name,
-        password: data.temporary_password,
+        email: data.email,
+        inviteStatus: data.invite_status,
       }
+      inviteSentError.value = ''
       await loadAssignedPatients()
       return
     }
@@ -517,6 +546,134 @@ function selectSection(sectionId) {
 }
 
 
+// KAN-106: send or resend a patient's invite. A new email, when given, is saved first.
+async function requestInvite(patientId, newEmail = '') {
+  const response = await fetch(`/api/patients/assigned/${encodeURIComponent(patientId)}/invite`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken.value}` },
+    body: JSON.stringify(newEmail ? { email: newEmail } : {}),
+  })
+  const data = await readJsonResponse(response)
+  if (!response.ok) throw new Error(resendErrorMessage(response.status, data.detail))
+  return data
+}
+
+// The patient page's invite card. newEmail is '' to resend to the address already on the account.
+async function resendInvite(row, newEmail = '') {
+  if (inviteBusyPatientId.value || !accessToken.value) return
+  inviteBusyPatientId.value = row.patient_id
+  inviteNotice.value = ''
+  inviteError.value = ''
+  try {
+    const data = await requestInvite(row.patient_id, newEmail)
+    inviteNotice.value = data.invite_status === 'failed'
+      ? 'The invite email could not be sent. Try again.'
+      : `Invite sent to ${data.email}. The link works once and lasts 48 hours.`
+    await loadRoster()
+  } catch (err) {
+    inviteError.value = err instanceof Error ? err.message : 'Could not send the invite. Try again.'
+  } finally {
+    inviteBusyPatientId.value = null
+  }
+}
+
+// The sheet after account creation.
+async function resendFromSheet() {
+  if (!inviteSent.value || inviteSentBusy.value) return
+  inviteSentBusy.value = true
+  inviteSentError.value = ''
+  try {
+    const data = await requestInvite(inviteSent.value.patientId)
+    inviteSent.value = { ...inviteSent.value, email: data.email, inviteStatus: data.invite_status }
+    await loadRoster()
+  } catch (err) {
+    inviteSentError.value = err instanceof Error ? err.message : 'Could not send the invite. Try again.'
+  } finally {
+    inviteSentBusy.value = false
+  }
+}
+
+// The invite screen: checks the link once, and again when the patient asks to try again.
+async function checkInvite() {
+  if (!inviteToken.value) {
+    invite.value = { ...invite.value, status: 'invalid', error: '' }
+    return
+  }
+  invite.value = { ...invite.value, status: 'loading', error: '' }
+  try {
+    const response = await fetch('/api/auth/invite/check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: inviteToken.value }),
+    })
+    const data = await readJsonResponse(response)
+    if (!response.ok) {
+      invite.value = { ...invite.value, status: inviteFailureState(response.status, data.detail), error: INVITE_UNREACHABLE_MESSAGE }
+      return
+    }
+    invite.value = {
+      status: 'valid',
+      firstName: data.patient_first_name,
+      dietitianName: data.dietitian_name || 'Your dietitian',
+      error: '',
+    }
+  } catch {
+    invite.value = { ...invite.value, status: 'unreachable', error: INVITE_UNREACHABLE_MESSAGE }
+  }
+}
+
+// Sets the password. The invite is used up only when the server accepts it.
+async function setInvitePassword() {
+  if (inviteSaving.value) return
+  const problem = newPasswordError(invitePassword.value, inviteConfirm.value)
+  if (problem) {
+    invite.value = { ...invite.value, error: problem }
+    return
+  }
+  inviteSaving.value = true
+  invite.value = { ...invite.value, error: '' }
+  try {
+    const response = await fetch('/api/auth/invite/accept', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: inviteToken.value, new_password: invitePassword.value }),
+    })
+    if (response.status === 204) {
+      backToSignIn()
+      message.value = 'Password set. Please sign in.'
+      return
+    }
+    const data = await readJsonResponse(response)
+    if (response.status === 404 || response.status === 410) {
+      invite.value = { ...invite.value, status: inviteFailureState(response.status, data.detail), error: '' }
+      return
+    }
+    if (response.status === 422) {
+      invite.value = { ...invite.value, error: passwordHint }
+      return
+    }
+    throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not set the password. Try again.')
+  } catch (err) {
+    const text = err instanceof TypeError
+      ? 'We could not reach NutriSolve. Your password was not set. Try again.'
+      : err instanceof Error ? err.message : 'Could not set the password. Try again.'
+    invite.value = { ...invite.value, error: text }
+  } finally {
+    inviteSaving.value = false
+  }
+}
+
+// Leaves the invite screen for sign-in. The token is cleared from memory.
+function backToSignIn() {
+  inviteOpen.value = false
+  inviteToken.value = ''
+  invitePassword.value = ''
+  inviteConfirm.value = ''
+  mode.value = 'login'
+  error.value = ''
+  history.replaceState(null, '', '/login')
+}
+
 // Password change: forced when the server flags the account (dietitian-created patients), optional otherwise.
 const passwordForm = ref({ current: '', next: '', confirm: '' })
 const passwordError = ref('')
@@ -605,6 +762,10 @@ const emptyStates = {
 }
 const fallbackEmptyState = { icon: House, title: 'Nothing here yet', text: 'Choose a section from the menu.' }
 const emptyState = computed(() => emptyStates[activeSection.value] ?? fallbackEmptyState)
+
+onMounted(() => {
+  if (inviteOpen.value) checkInvite()
+})
 
 onMounted(async () => {
   try {
@@ -717,6 +878,22 @@ function logout() {
 
 <template>
   <LandingPage v-if="landing && !user" />
+  <InvitePage
+    v-else-if="inviteOpen && !user"
+    :state="invite.status"
+    :first-name="invite.firstName"
+    :dietitian-name="invite.dietitianName"
+    :password="invitePassword"
+    :confirm="inviteConfirm"
+    :error="invite.error"
+    :saving="inviteSaving"
+    @update:password="invitePassword = $event"
+    @update:confirm="inviteConfirm = $event"
+    @submit="setInvitePassword"
+    @retry="checkInvite"
+    @back="backToSignIn"
+    @home="goHome"
+  />
   <AuthPage
     v-else-if="!user"
     :mode="mode"
@@ -778,9 +955,13 @@ function logout() {
                 <PatientPage
                   :row="openPatientRow"
                   :notice="editorNotice"
+                  :invite-busy="inviteBusyPatientId === openPatientRow.patient_id"
+                  :invite-notice="inviteNotice"
+                  :invite-error="inviteError"
                   @back="closePatient"
                   @edit="openEditProfile(openPatientRow)"
                   @complete="openCreateProfile(openPatientRow)"
+                  @resend="(email) => resendInvite(openPatientRow, email)"
                 />
               </template>
               <template v-else>
@@ -805,7 +986,13 @@ function logout() {
                 @save="saveAssignedProfile"
                 @close="closeEditor"
               />
-              <TemporaryPasswordSheet :info="temporaryPassword" @done="dismissTemporaryPassword" />
+              <InviteSentSheet
+                :info="inviteSent"
+                :busy="inviteSentBusy"
+                :error="inviteSentError"
+                @done="dismissInviteSent"
+                @resend="resendFromSheet"
+              />
             </div>
             <div v-else-if="activeSection === 'nutrition' && user.role === 'dietitian'">
               <CalculatorPage
