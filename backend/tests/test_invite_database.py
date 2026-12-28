@@ -214,7 +214,8 @@ class InviteDatabaseTests(unittest.TestCase):
         self.assertEqual(self.create().status_code, 409)
         self.assertEqual(self.counts(), before)
 
-        taken = self.resend(patient_id, {"email": "dietitian@example.test"})
+        self.add_dietitian("taken.address@example.com")  # the app refuses .test addresses
+        taken = self.resend(patient_id, {"email": "taken.address@example.com"})
         self.assertEqual(taken.status_code, 409, taken.text)
         email = self.query("SELECT email FROM auth_users WHERE id=%s", (patient_id,))[0][0]
         self.assertEqual(email, ACCOUNT_BODY["email"])
