@@ -5,18 +5,20 @@
 | Ticket | KAN-107 |
 | Date | 2026-12-29 |
 | Tester | Muddassar (tests written and run with Claude Code) |
-| Commit tested | `f8114ba9cc6c1291503a97498750a82641a49afc` (`development/muddassar`, clean and matching `origin` before the run) |
+| Commit tested | `9c1da856e66686a236ffcb3a3b38643bb3bc23a4` (`development/muddassar`, clean and matching `origin` before the run) |
 | Environment | Windows 11, Python 3.13.5, FastAPI 0.165.1, Pydantic 2.14.4, Starlette 1.11.0, psycopg 3.3.9, PyJWT 2.15.1, PostgreSQL 19.0 (temporary cluster) |
 
 ## Summary
 
-**Not passed.** The normal invite flow worked on a real database: create, check, accept, sign in, one-time use, expiry and resend. Two kinds of bug were found (KAN-107-1 and KAN-107-2), and one new test has a mistake of its own (ISSUE-3).
+**Not passed.** The normal invite flow worked on a real database: create, check, accept, sign in, one-time use, expiry and resend. Two kinds of bug were found (KAN-107-1 and KAN-107-2).
+
+This replaces the run on `f8114ba`, where D06 failed because of a mistake in the test (ISSUE-3, now fixed). Only that test changed between the two commits.
 
 | Run | Tests | Passed | Failed | Skipped |
 |---|---|---|---|---|
-| `backend/tests` (all files) | 261 | 235 | 16 (49 failure reports, because of subtests) | 10 |
+| `backend/tests` (all files) | 261 | 236 | 15 (48 failure reports, because of subtests) | 10 |
 | of which `test_invite_acceptance.py` (I01 to I13) | 24 | 19 | 5 (6 reports) | 0 |
-| of which `test_invite_database.py` (D01 to D10) | 12 | 10 | 2 (D06, D10) | 0 |
+| of which `test_invite_database.py` (D01 to D10) | 12 | 11 | 1 (D10) | 0 |
 | `backend/test_main.py` | 3 | 3 | 0 | 0 |
 
 The 10 skipped tests are the KAN-98 database tests (`test_recipe_database.py`). They need their own database name and were not run here.
@@ -42,8 +44,8 @@ In Git Bash. `$S` is the session scratchpad folder.
 ```bash
 # Temporary cluster, in its own new folder
 B="/c/Program Files/PostgreSQL/19/bin"
-"$B/initdb.exe" -D "$S/kan107_cluster" -U kan107 --auth=trust -E UTF8 --locale=C
-"$B/pg_ctl.exe" -D "$S/kan107_cluster" -o "-p 55437 -c listen_addresses=127.0.0.1" -l "$S/kan107_postgres.log" -w start
+"$B/initdb.exe" -D "$S/kan107_cluster_r2" -U kan107 --auth=trust -E UTF8 --locale=C
+"$B/pg_ctl.exe" -D "$S/kan107_cluster_r2" -o "-p 55437 -c listen_addresses=127.0.0.1" -l "$S/r2_postgres.log" -w start
 "$B/createdb.exe" -h 127.0.0.1 -p 55437 -U kan107 nutrisolve_kan107_test
 
 # Tests, from backend
@@ -55,8 +57,8 @@ export NUTRISOLVE_TEST_DATABASE_URL='postgresql://kan107@127.0.0.1:55437/nutriso
 .venv/Scripts/python.exe -m unittest test_main -v
 
 # Cleanup
-"$B/pg_ctl.exe" -D "$S/kan107_cluster" -m fast -w stop
-rm -rf -- "$S/kan107_cluster"
+"$B/pg_ctl.exe" -D "$S/kan107_cluster_r2" -m fast -w stop
+rm -rf -- "$S/kan107_cluster_r2"
 ```
 
 Safety:
@@ -95,7 +97,7 @@ Safety:
 | D03 | Second use of a link; resend after acceptance | 410, password unchanged; resend 409 | As expected | Pass |
 | D04 | Two accepts at the same time | One 204 and one 410 | As expected | Pass |
 | D05 | Resend | Old link 404, new link 204 | As expected | Pass |
-| D06 | Duplicate email on create and on resend | 409, nothing half saved | Create: 409, nothing saved. Resend step: 422 because of the test's own address (ISSUE-3) | **Fail** (test error) |
+| D06 | Duplicate email on create and on resend | 409, nothing half saved | As expected | Pass |
 | D07 | Unassigned dietitian; deactivated patient; deactivated dietitian | 404; 404; 401 | As expected | Pass |
 | D08 | Expired link | 410, password unchanged | As expected | Pass |
 | D09 | Failed send | Account kept, `sent` false, roster `failed` | As expected | Pass |
@@ -124,11 +126,10 @@ Safety:
 - **Expected:** 422 (or 404 for a token).
 - **Related:** the same kind of problem as KAN-94-2 and KAN-98-2.
 
-### ISSUE-3: D06 uses an address the app rejects (test problem, not KAN-107)
+### ISSUE-3: D06 used an address the app rejects (test problem, fixed)
 
-- The "email already taken" step of `test_d06_duplicate_email_keeps_nothing_half_saved` uses `dietitian@example.test`. The email validator refuses `.test` addresses, so the request returned 422 before reaching the database.
-- The recorded result stays **Fail**. A separate diagnostic on the same commit, using an `example.com` address, gave 409, left the email unchanged and kept the first link working (see the end of this file).
-- **Fix:** change the address in the test, then commit and run again.
+- On `f8114ba` the "email already taken" step used a `.test` address, which the email validator refuses, so it returned 422 before reaching the database.
+- Fixed in `9c1da85` with an `example.com` address. D06 passes: 409, email unchanged, first link still works.
 
 ISSUE-2 (from KAN-91) is still present. The same test passed when `APP_BASE_URL` was set to a synthetic address.
 
@@ -232,7 +233,7 @@ test_d02_create_check_accept_and_sign_in (test_invite_database.InviteDatabaseTes
 test_d03_a_link_works_only_once (test_invite_database.InviteDatabaseTests.test_d03_a_link_works_only_once) ... ok
 test_d04_two_accepts_at_the_same_time_give_one_success (test_invite_database.InviteDatabaseTests.test_d04_two_accepts_at_the_same_time_give_one_success) ... ok
 test_d05_resend_replaces_the_old_link (test_invite_database.InviteDatabaseTests.test_d05_resend_replaces_the_old_link) ... ok
-test_d06_duplicate_email_keeps_nothing_half_saved (test_invite_database.InviteDatabaseTests.test_d06_duplicate_email_keeps_nothing_half_saved) ... FAIL
+test_d06_duplicate_email_keeps_nothing_half_saved (test_invite_database.InviteDatabaseTests.test_d06_duplicate_email_keeps_nothing_half_saved) ... ok
 test_d07_deactivated_dietitian_cannot_send_invites (test_invite_database.InviteDatabaseTests.test_d07_deactivated_dietitian_cannot_send_invites) ... ok
 test_d07_deactivated_patient_cannot_be_invited_or_use_a_link (test_invite_database.InviteDatabaseTests.test_d07_deactivated_patient_cannot_be_invited_or_use_a_link) ... ok
 test_d07_unassigned_dietitian_gets_404 (test_invite_database.InviteDatabaseTests.test_d07_unassigned_dietitian_gets_404) ... ok
@@ -608,19 +609,10 @@ Traceback (most recent call last):
 AssertionError: False is not true : got 500
 
 ======================================================================
-FAIL: test_d06_duplicate_email_keeps_nothing_half_saved (test_invite_database.InviteDatabaseTests.test_d06_duplicate_email_keeps_nothing_half_saved)
-----------------------------------------------------------------------
-Traceback (most recent call last):
-  File "C:\Users\Muddassar\Documents\NutriSolve\backend\tests\test_invite_database.py", line 218, in test_d06_duplicate_email_keeps_nothing_half_saved
-    self.assertEqual(taken.status_code, 409, taken.text)
-    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-AssertionError: 422 != 409 : {"detail":[{"type":"value_error","loc":["body","email"],"msg":"value is not a valid email address: The part after the @-sign is a special-use or reserved name that cannot be used with email.","input":"dietitian@example.test","ctx":{"reason":"The part after the @-sign is a special-use or reserved name that cannot be used with email."}}]}
-
-======================================================================
 FAIL: test_d10_nul_in_the_patient_name_is_a_client_error (test_invite_database.InviteDatabaseTests.test_d10_nul_in_the_patient_name_is_a_client_error)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "C:\Users\Muddassar\Documents\NutriSolve\backend\tests\test_invite_database.py", line 272, in test_d10_nul_in_the_patient_name_is_a_client_error
+  File "C:\Users\Muddassar\Documents\NutriSolve\backend\tests\test_invite_database.py", line 273, in test_d10_nul_in_the_patient_name_is_a_client_error
     self.assertTrue(400 <= response.status_code < 500, f"got {response.status_code}")
     ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: False is not true : got 500
@@ -959,7 +951,7 @@ Traceback (most recent call last):
   File "C:\Users\Muddassar\Documents\NutriSolve\backend\tests\test_recipe_acceptance.py", line 79, in assert_rejected
     self.assertEqual(response.status_code, 422, response.text[:300])
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-AssertionError: 201 != 422 : {"id":"ef952630-bac6-48e1-8229-6986ed3c583f","name":"Chana Chaat","servings":2,"status":"draft","calories_kcal":null,"protein_g":null,"carbs_g":null,"fat_g":null,"salt_g":null,"free_sugars_g":null,"saturated_fat_g":null,"created_at":"2026-12-29T00:00:00Z","updated_at":"2026-12-29T00:00:00Z","ingredi
+AssertionError: 201 != 422 : {"id":"3672b44d-00bb-43e3-945e-ce0e314fe7da","name":"Chana Chaat","servings":2,"status":"draft","calories_kcal":null,"protein_g":null,"carbs_g":null,"fat_g":null,"salt_g":null,"free_sugars_g":null,"saturated_fat_g":null,"created_at":"2026-12-29T00:00:00Z","updated_at":"2026-12-29T00:00:00Z","ingredi
 
 ======================================================================
 FAIL: test_r05_characters_the_database_cannot_store_are_rejected (test_recipe_acceptance.TextRuleTests.test_r05_characters_the_database_cannot_store_are_rejected) (character='NUL', field='recipe name', method='PUT')
@@ -971,7 +963,7 @@ Traceback (most recent call last):
   File "C:\Users\Muddassar\Documents\NutriSolve\backend\tests\test_recipe_acceptance.py", line 79, in assert_rejected
     self.assertEqual(response.status_code, 422, response.text[:300])
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-AssertionError: 200 != 422 : {"id":"ef952630-bac6-48e1-8229-6986ed3c583f","name":"Chana Chaat","servings":2,"status":"draft","calories_kcal":null,"protein_g":null,"carbs_g":null,"fat_g":null,"salt_g":null,"free_sugars_g":null,"saturated_fat_g":null,"created_at":"2026-12-29T00:00:00Z","updated_at":"2026-12-29T00:00:00Z","ingredi
+AssertionError: 200 != 422 : {"id":"3672b44d-00bb-43e3-945e-ce0e314fe7da","name":"Chana Chaat","servings":2,"status":"draft","calories_kcal":null,"protein_g":null,"carbs_g":null,"fat_g":null,"salt_g":null,"free_sugars_g":null,"saturated_fat_g":null,"created_at":"2026-12-29T00:00:00Z","updated_at":"2026-12-29T00:00:00Z","ingredi
 
 ======================================================================
 FAIL: test_r05_characters_the_database_cannot_store_are_rejected (test_recipe_acceptance.TextRuleTests.test_r05_characters_the_database_cannot_store_are_rejected) (character='NUL', field='ingredient name', method='POST')
@@ -983,7 +975,7 @@ Traceback (most recent call last):
   File "C:\Users\Muddassar\Documents\NutriSolve\backend\tests\test_recipe_acceptance.py", line 79, in assert_rejected
     self.assertEqual(response.status_code, 422, response.text[:300])
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-AssertionError: 201 != 422 : {"id":"ef952630-bac6-48e1-8229-6986ed3c583f","name":"Chana Chaat","servings":2,"status":"draft","calories_kcal":null,"protein_g":null,"carbs_g":null,"fat_g":null,"salt_g":null,"free_sugars_g":null,"saturated_fat_g":null,"created_at":"2026-12-29T00:00:00Z","updated_at":"2026-12-29T00:00:00Z","ingredi
+AssertionError: 201 != 422 : {"id":"3672b44d-00bb-43e3-945e-ce0e314fe7da","name":"Chana Chaat","servings":2,"status":"draft","calories_kcal":null,"protein_g":null,"carbs_g":null,"fat_g":null,"salt_g":null,"free_sugars_g":null,"saturated_fat_g":null,"created_at":"2026-12-29T00:00:00Z","updated_at":"2026-12-29T00:00:00Z","ingredi
 
 ======================================================================
 FAIL: test_r05_characters_the_database_cannot_store_are_rejected (test_recipe_acceptance.TextRuleTests.test_r05_characters_the_database_cannot_store_are_rejected) (character='NUL', field='ingredient name', method='PUT')
@@ -995,7 +987,7 @@ Traceback (most recent call last):
   File "C:\Users\Muddassar\Documents\NutriSolve\backend\tests\test_recipe_acceptance.py", line 79, in assert_rejected
     self.assertEqual(response.status_code, 422, response.text[:300])
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-AssertionError: 200 != 422 : {"id":"ef952630-bac6-48e1-8229-6986ed3c583f","name":"Chana Chaat","servings":2,"status":"draft","calories_kcal":null,"protein_g":null,"carbs_g":null,"fat_g":null,"salt_g":null,"free_sugars_g":null,"saturated_fat_g":null,"created_at":"2026-12-29T00:00:00Z","updated_at":"2026-12-29T00:00:00Z","ingredi
+AssertionError: 200 != 422 : {"id":"3672b44d-00bb-43e3-945e-ce0e314fe7da","name":"Chana Chaat","servings":2,"status":"draft","calories_kcal":null,"protein_g":null,"carbs_g":null,"fat_g":null,"salt_g":null,"free_sugars_g":null,"saturated_fat_g":null,"created_at":"2026-12-29T00:00:00Z","updated_at":"2026-12-29T00:00:00Z","ingredi
 
 ======================================================================
 FAIL: test_r05_characters_the_database_cannot_store_are_rejected (test_recipe_acceptance.TextRuleTests.test_r05_characters_the_database_cannot_store_are_rejected) (character='lone surrogate', field='recipe name', method='POST')
@@ -1007,7 +999,7 @@ Traceback (most recent call last):
   File "C:\Users\Muddassar\Documents\NutriSolve\backend\tests\test_recipe_acceptance.py", line 79, in assert_rejected
     self.assertEqual(response.status_code, 422, response.text[:300])
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-AssertionError: 201 != 422 : {"id":"ef952630-bac6-48e1-8229-6986ed3c583f","name":"Chana Chaat","servings":2,"status":"draft","calories_kcal":null,"protein_g":null,"carbs_g":null,"fat_g":null,"salt_g":null,"free_sugars_g":null,"saturated_fat_g":null,"created_at":"2026-12-29T00:00:00Z","updated_at":"2026-12-29T00:00:00Z","ingredi
+AssertionError: 201 != 422 : {"id":"3672b44d-00bb-43e3-945e-ce0e314fe7da","name":"Chana Chaat","servings":2,"status":"draft","calories_kcal":null,"protein_g":null,"carbs_g":null,"fat_g":null,"salt_g":null,"free_sugars_g":null,"saturated_fat_g":null,"created_at":"2026-12-29T00:00:00Z","updated_at":"2026-12-29T00:00:00Z","ingredi
 
 ======================================================================
 FAIL: test_r05_characters_the_database_cannot_store_are_rejected (test_recipe_acceptance.TextRuleTests.test_r05_characters_the_database_cannot_store_are_rejected) (character='lone surrogate', field='recipe name', method='PUT')
@@ -1019,7 +1011,7 @@ Traceback (most recent call last):
   File "C:\Users\Muddassar\Documents\NutriSolve\backend\tests\test_recipe_acceptance.py", line 79, in assert_rejected
     self.assertEqual(response.status_code, 422, response.text[:300])
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-AssertionError: 200 != 422 : {"id":"ef952630-bac6-48e1-8229-6986ed3c583f","name":"Chana Chaat","servings":2,"status":"draft","calories_kcal":null,"protein_g":null,"carbs_g":null,"fat_g":null,"salt_g":null,"free_sugars_g":null,"saturated_fat_g":null,"created_at":"2026-12-29T00:00:00Z","updated_at":"2026-12-29T00:00:00Z","ingredi
+AssertionError: 200 != 422 : {"id":"3672b44d-00bb-43e3-945e-ce0e314fe7da","name":"Chana Chaat","servings":2,"status":"draft","calories_kcal":null,"protein_g":null,"carbs_g":null,"fat_g":null,"salt_g":null,"free_sugars_g":null,"saturated_fat_g":null,"created_at":"2026-12-29T00:00:00Z","updated_at":"2026-12-29T00:00:00Z","ingredi
 
 ======================================================================
 FAIL: test_r05_characters_the_database_cannot_store_are_rejected (test_recipe_acceptance.TextRuleTests.test_r05_characters_the_database_cannot_store_are_rejected) (character='lone surrogate', field='ingredient name', method='POST')
@@ -1046,9 +1038,9 @@ Traceback (most recent call last):
 AssertionError: 500 != 422 : Internal Server Error
 
 ----------------------------------------------------------------------
-Ran 261 tests in 38.707s
+Ran 261 tests in 38.860s
 
-FAILED (failures=49, skipped=10)
+FAILED (failures=48, skipped=10)
 ```
 
 ### `backend/test_main.py`
@@ -1059,19 +1051,17 @@ test_database_health_returns_ok (test_main.HealthTests.test_database_health_retu
 test_health_returns_ok (test_main.HealthTests.test_health_returns_ok) ... ok
 
 ----------------------------------------------------------------------
-Ran 3 tests in 0.120s
+Ran 3 tests in 0.127s
 
 OK
 ```
 
-### Diagnostic for D06, I07, I12 and D10
+### Diagnostic for I07, I12 and D10
 
 Run on the same commit with a throwaway script on the temporary database. It does not change the results above.
 
 ```text
-taken email on resend: 409 'An account with that email already exists'
-email unchanged: True; first link: 200
-.mark-as-sent fails: create status 500, emails sent 1
+mark-as-sent fails: create status 500, emails sent 1
 rows (users, profiles, assignments, invites): (2, 1, 1, 1)
 sent column: [(False,)]
 roster status: ['failed']
@@ -1083,7 +1073,7 @@ surrogate name: UnicodeEncodeError
 NUL name: DataError
 .
 ----------------------------------------------------------------------
-Ran 3 tests in 3.725s
+Ran 2 tests in 3.134s
 
 OK
 ```
@@ -1093,7 +1083,7 @@ OK
 ```text
 .
 ----------------------------------------------------------------------
-Ran 1 test in 0.196s
+Ran 1 test in 0.185s
 
 OK
 ```
