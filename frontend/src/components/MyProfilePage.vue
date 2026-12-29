@@ -118,5 +118,8 @@ function measured(value, unit) {
         </dl>
       </article>
     </div>
+
+    <!-- Food preferences load on their own, so they show whatever the state of the profile. -->
+    <slot name="preferences" />
   </section>
 </template>
