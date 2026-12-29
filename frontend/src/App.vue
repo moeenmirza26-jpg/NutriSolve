@@ -12,6 +12,8 @@ import PatientPage from './components/PatientPage.vue'
 import PatientForm from './components/PatientForm.vue'
 import CalculatorPage from './components/CalculatorPage.vue'
 import MyProfilePage from './components/MyProfilePage.vue'
+import PreferencesCard from './components/PreferencesCard.vue'
+import PreferencesForm from './components/PreferencesForm.vue'
 import InviteSentSheet from './components/InviteSentSheet.vue'
 import InvitePage from './components/InvitePage.vue'
 import ActivityLevelSelect from './components/ActivityLevelSelect.vue'
@@ -20,6 +22,10 @@ import { House, Users, Calculator, CalendarDays, BookOpen, UserRound } from '@lu
 import { validateAuth, authError, passwordHint, newPasswordError } from './authValidation.js'
 import { readInviteToken, inviteFailureState, resendErrorMessage, INVITE_UNREACHABLE_MESSAGE } from './invite.js'
 import { allergiesError, answersFromProfile, answersToPayload, conditionsError, emptyAnswers } from './lib/patientAnswers.js'
+import {
+  formFromPreferences, preferencesErrors, preferencesRequestError, preferencesServerErrors,
+  preferencesToPayload, readPreferences,
+} from './lib/foodPreferences.js'
 
 // NutriSolve Sprint 1: authentication UI and role-aware navigation prototype.
 const landing = ref(window.location.pathname === '/')
@@ -170,6 +176,7 @@ function resetDietitianData() {
   openPatientId.value = null
   patientSearch.value = ''
   patientFilter.value = 'all'
+  clearPreferences()
   closeEditor()
 }
 
@@ -225,12 +232,15 @@ const openPatientRow = computed(() => patientRows.value.find((row) => row.patien
 
 function openPatient(patientId) {
   closeEditor()
+  clearPreferences()
   inviteNotice.value = ''
   inviteError.value = ''
   openPatientId.value = patientId
+  loadPreferences()
 }
 
 function closePatient() {
+  clearPreferences()
   openPatientId.value = null
   editorNotice.value = ''
   inviteNotice.value = ''
@@ -362,6 +372,7 @@ async function loadAssignedPatients() {
 }
 
 function clearPatientProfile() {
+  clearPreferences()
   patientProfile.value = emptyProfileForm()
   myProfile.value = null
   profileLoaded.value = false
@@ -498,11 +509,134 @@ function closeMyEditor() {
   profileSaveError.value = ''
 }
 
+// KAN-93: food preferences and daily budget, for the signed-in patient or the dietitian's open patient.
+// Saving replaces the whole record, so preferences stays null until the server has sent it,
+// and the form opens only from a record that has just loaded.
+const preferences = ref(null)
+const preferencesOpening = ref(false)
+const preferencesError = ref('')
+const preferencesNotice = ref('')
+const preferencesEditor = ref(null)
+const preferencesSaving = ref(false)
+const preferencesSaveError = ref('')
+const preferencesFieldErrors = ref({})
+// Goes up with every request and every clear. A reply with an older number is ignored,
+// so one patient's preferences can never show on another patient's page.
+let preferencesRequest = 0
+
+function clearPreferences() {
+  preferencesRequest += 1
+  preferences.value = null
+  preferencesOpening.value = false
+  preferencesError.value = ''
+  preferencesNotice.value = ''
+  preferencesSaving.value = false
+  closePreferencesEditor()
+}
+
+function closePreferencesEditor() {
+  preferencesEditor.value = null
+  preferencesSaveError.value = ''
+  preferencesFieldErrors.value = {}
+}
+
+function preferencesUrl() {
+  if (user.value?.role === 'patient') return '/api/patients/me/preferences'
+  if (user.value?.role === 'dietitian' && openPatientId.value) {
+    return `/api/patients/assigned/${encodeURIComponent(openPatientId.value)}/preferences`
+  }
+  return ''
+}
+
+// Returns true when the record loaded and is still the one wanted.
+async function loadPreferences() {
+  const url = preferencesUrl()
+  if (!url || !accessToken.value) return false
+  const request = ++preferencesRequest
+  preferencesError.value = ''
+  preferencesNotice.value = ''
+  try {
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken.value}` } })
+    const data = await readJsonResponse(response)
+    if (request !== preferencesRequest) return false
+    if (!response.ok) throw new Error(preferencesRequestError(response.status, data?.detail, 'Unable to load food preferences.'))
+    const record = readPreferences(data)
+    if (!record) throw new Error('Unexpected food preferences response.')
+    preferences.value = record
+    return true
+  } catch (err) {
+    if (request !== preferencesRequest) return false
+    preferences.value = null
+    preferencesError.value = err instanceof TypeError
+      ? 'We could not reach NutriSolve. Check your connection and try again.'
+      : err instanceof Error ? err.message : 'Unable to load food preferences.'
+    return false
+  }
+}
+
+// Loads the latest record first, so the form never starts from old or missing data.
+async function openPreferencesEditor() {
+  if (preferencesOpening.value || preferencesEditor.value) return
+  preferencesOpening.value = true
+  const loaded = await loadPreferences()
+  preferencesOpening.value = false
+  if (!loaded) return
+  const person = user.value.role === 'patient' ? user.value : openPatientRow.value
+  preferencesSaveError.value = ''
+  preferencesFieldErrors.value = {}
+  preferencesEditor.value = {
+    patientNumber: person?.patient_number ?? null,
+    fullName: person?.full_name ?? '',
+    form: formFromPreferences(preferences.value),
+  }
+}
+
+async function savePreferences() {
+  const url = preferencesUrl()
+  if (!url || !accessToken.value || !preferencesEditor.value || preferencesSaving.value) return
+  const { form } = preferencesEditor.value
+  if (Object.keys(preferencesErrors(form)).length) return
+  const request = ++preferencesRequest
+  preferencesSaving.value = true
+  preferencesSaveError.value = ''
+  preferencesFieldErrors.value = {}
+  try {
+    const response = await fetch(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken.value}` },
+      body: JSON.stringify(preferencesToPayload(form)),
+    })
+    const data = await readJsonResponse(response)
+    if (request !== preferencesRequest) return
+    if (response.status === 422) {
+      const problems = preferencesServerErrors(data?.detail)
+      preferencesFieldErrors.value = problems.fields
+      preferencesSaveError.value = problems.message
+      return
+    }
+    if (!response.ok) throw new Error(preferencesRequestError(response.status, data?.detail, 'Could not save food preferences.'))
+    const record = readPreferences(data)
+    if (!record) throw new Error('We could not confirm the save. Try again.')
+    preferences.value = record
+    closePreferencesEditor()
+    preferencesNotice.value = 'Food preferences saved.'
+  } catch (err) {
+    if (request !== preferencesRequest) return
+    preferencesSaveError.value = err instanceof TypeError
+      ? 'We could not reach NutriSolve. Your changes may not be saved. Try again.'
+      : err instanceof Error ? err.message : 'Could not save food preferences.'
+  } finally {
+    if (request === preferencesRequest) preferencesSaving.value = false
+  }
+}
+
 
 function selectSection(sectionId) {
   activeSection.value = sectionId
+  clearPreferences()
   if (sectionId === 'patients') openPatientId.value = null
   if ((sectionId === 'profile' || sectionId === 'overview') && user.value?.role === 'patient') loadPatientProfile()
+  if (sectionId === 'profile' && user.value?.role === 'patient') loadPreferences()
   if (sectionId === 'patients' && user.value?.role === 'dietitian') loadAssignedPatients()
   if (sectionId === 'overview' && user.value?.role === 'dietitian') loadRoster()
 }
@@ -924,6 +1058,26 @@ function logout() {
                   @edit="openEditProfile(openPatientRow)"
                   @complete="openCreateProfile(openPatientRow)"
                   @resend="(email) => resendInvite(openPatientRow, email)"
+                >
+                  <template #preferences>
+                    <PreferencesCard
+                      :preferences="preferences"
+                      :opening="preferencesOpening"
+                      :error="preferencesError"
+                      :notice="preferencesNotice"
+                      @edit="openPreferencesEditor"
+                      @retry="loadPreferences"
+                    />
+                  </template>
+                </PatientPage>
+                <PreferencesForm
+                  v-if="preferencesEditor"
+                  :editor="preferencesEditor"
+                  :saving="preferencesSaving"
+                  :error="preferencesSaveError"
+                  :field-errors="preferencesFieldErrors"
+                  @save="savePreferences"
+                  @close="closePreferencesEditor"
                 />
               </template>
               <template v-else>
@@ -976,6 +1130,26 @@ function logout() {
                 @edit="openMyProfileEditor"
                 @fill="openMyProfileEditor"
                 @retry="loadPatientProfile"
+              >
+                <template #preferences>
+                  <PreferencesCard
+                    :preferences="preferences"
+                    :opening="preferencesOpening"
+                    :error="preferencesError"
+                    :notice="preferencesNotice"
+                    @edit="openPreferencesEditor"
+                    @retry="loadPreferences"
+                  />
+                </template>
+              </MyProfilePage>
+              <PreferencesForm
+                v-if="preferencesEditor"
+                :editor="preferencesEditor"
+                :saving="preferencesSaving"
+                :error="preferencesSaveError"
+                :field-errors="preferencesFieldErrors"
+                @save="savePreferences"
+                @close="closePreferencesEditor"
               />
               <PatientForm
                 v-if="myEditor"
