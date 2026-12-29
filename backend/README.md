@@ -122,6 +122,22 @@ Allergen codes: `peanuts`, `tree_nuts`, `milk`, `eggs`, `wheat`, `fish`, `shellf
 - Unknown fields, including `status`, return 422.
 - Duplicate allergen codes in one ingredient are removed.
 
+**Importing recipes (CSV).** `import_recipes.py` adds many recipes at once. Copy the layout of `recipes_example.csv`, with **one row per ingredient**, and save from Excel as "CSV UTF-8".
+
+| Column | What to put |
+|---|---|
+| `recipe` | the recipe name, on every row |
+| `servings`, `meal_type`, `diet_type`, `cost_per_serving_pkr`, nutrient columns | on the recipe's first row. Nutrients and cost are **per serving** |
+| `ingredient`, `amount`, `unit` | one ingredient per row. Amounts are for the **whole recipe** |
+| `allergens` | codes separated by `;`, `none` if checked with none found, blank if not checked |
+
+Required columns: `recipe`, `servings`, `ingredient`, `amount`, `unit`, `allergens`. Run from the project root:
+
+    .\backend\.venv\Scripts\python.exe .\backend\import_recipes.py my_recipes.csv --check
+    .\backend\.venv\Scripts\python.exe .\backend\import_recipes.py my_recipes.csv
+
+`--check` only reports. A recipe with any mistake is rejected whole and listed with the row number. A name already in the database is skipped, so running a file twice is safe. Imported recipes are drafts.
+
 **First admin account:** run `create_admin.py` from the project root in the terminal. It asks for a name, email and password, and you type the password at the prompt.
 
 ## Patient sign-in invites (for the app and the email step)
