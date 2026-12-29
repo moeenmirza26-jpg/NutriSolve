@@ -103,6 +103,7 @@ class ProfileOut(BaseModel):
     medical_conditions: str = ''
     allergens: list[str] = []
     conditions: list[str] = []
+    updated_at: datetime | None = None
 
 
 class AssignedPatientOut(ProfileOut):
@@ -115,16 +116,16 @@ _FIELDS = ('date_of_birth', 'height_cm', 'weight_kg', 'activity_level',
 
 _SELECT_PROFILE = """SELECT user_id, date_of_birth, height_cm, weight_kg,
                             activity_level, dietary_goal, allergies, medical_conditions,
-                            allergens, conditions
+                            allergens, conditions, updated_at
                      FROM patient_profiles WHERE user_id=%s"""
 
 _RETURNING = """RETURNING user_id, date_of_birth, height_cm, weight_kg,
                           activity_level, dietary_goal, allergies, medical_conditions,
-                          allergens, conditions"""
+                          allergens, conditions, updated_at"""
 
 _SELECT_ASSIGNED = """SELECT p.user_id, u.full_name, u.patient_number, p.date_of_birth, p.height_cm, p.weight_kg,
                               p.activity_level, p.dietary_goal, p.allergies, p.medical_conditions,
-                              p.allergens, p.conditions
+                              p.allergens, p.conditions, p.updated_at
                        FROM patient_profiles p
                        JOIN auth_users u ON u.id=p.user_id"""
 
