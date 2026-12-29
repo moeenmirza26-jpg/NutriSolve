@@ -18,8 +18,9 @@ from psycopg.rows import dict_row
 from auth import EmailPayload, current_user, hash_password, require_roles
 from database import connect
 from invites import InviteStatus, deliver_invite, invite_expiry, invite_status, new_invite_token
+from validation import SafeRoute, SafeStr, check_storable_text
 
-router = APIRouter(prefix='/patients', tags=['Patient Profiles'])
+router = APIRouter(prefix='/patients', tags=['Patient Profiles'], route_class=SafeRoute)
 
 # KAN-88/89: coded allergen and condition lists. Keep these in step with patient_conditions_schema.sql.
 AllergenCode = Literal['peanuts', 'tree_nuts', 'milk', 'eggs', 'wheat', 'fish', 'shellfish', 'sesame']
@@ -47,8 +48,8 @@ class ProfilePayload(BaseModel):
     activity_level: str
     dietary_goal: str
     # "Other" allergies and conditions in free text. Empty only when the matching list has items.
-    allergies: str = Field(max_length=2000)
-    medical_conditions: str = Field(max_length=2000)
+    allergies: SafeStr = Field(max_length=2000)
+    medical_conditions: SafeStr = Field(max_length=2000)
     # KAN-89: coded lists. Omitted on update keeps the stored list; omitted on create stores an empty list.
     allergens: list[AllergenCode] | None = None
     conditions: list[ConditionCode] | None = None
@@ -140,6 +141,22 @@ def _load_profile(user_id: UUID):
             return cur.fetchone()
 
 
+def _reject_none_over_stored_list(cur, patient_id: UUID, values: dict) -> None:
+    """A list left out of an update is kept, so "None" must be checked against the stored list too."""
+    checks = [(text, items, label) for text, items, label in (
+        ('allergies', 'allergens', 'allergies'),
+        ('medical_conditions', 'conditions', 'medical conditions'))
+        if values[items] is None and values[text].lower() == 'none']
+    if not checks:
+        return
+    # Locked until the update in the same transaction commits.
+    cur.execute('SELECT allergens, conditions FROM patient_profiles WHERE user_id=%s FOR UPDATE', (patient_id,))
+    stored = cur.fetchone()
+    for _, items, label in checks:
+        if stored and stored[items]:
+            raise HTTPException(422, f'{label.capitalize()} are still listed. Send an empty {items} list to clear them')
+
+
 @router.get('/me', response_model=ProfileOut)
 def get_my_profile(user: dict = Depends(require_roles('patient'))):
     row = _load_profile(user['id'])
@@ -170,6 +187,7 @@ def upsert_my_profile(payload: ProfilePayload, user: dict = Depends(require_role
              """ + _RETURNING
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            _reject_none_over_stored_list(cur, user['id'], values)
             cur.execute(sql, (user['id'], *_params(values),
                               values['allergens'], values['conditions'],
                               values['allergens'], values['conditions']))
@@ -183,7 +201,7 @@ def list_assigned_patient_profiles(user: dict = Depends(require_roles('dietitian
             cur.execute(_SELECT_ASSIGNED + """
                            JOIN dietitian_patient_assignments a ON a.patient_id=p.user_id
                            JOIN auth_users d ON d.id=a.dietitian_id AND d.role='dietitian' AND d.is_active
-                           WHERE a.dietitian_id=%s
+                           WHERE a.dietitian_id=%s AND u.role='patient' AND u.is_active
                            ORDER BY p.updated_at DESC""", (user['id'],))
             return cur.fetchall()
 
@@ -194,7 +212,7 @@ def get_assigned_patient_profile(patient_id: UUID, user: dict = Depends(require_
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(_SELECT_ASSIGNED + """
                            JOIN dietitian_patient_assignments a ON a.patient_id=p.user_id
-                           WHERE a.dietitian_id=%s AND p.user_id=%s""",
+                           WHERE a.dietitian_id=%s AND p.user_id=%s AND u.role='patient' AND u.is_active""",
                         (user['id'], patient_id))
             row = cur.fetchone()
     if row is None:
@@ -246,6 +264,7 @@ def update_assigned_patient_profile(patient_id: UUID, payload: ProfilePayload,
         with conn.cursor(row_factory=dict_row) as cur:
             if not _is_assigned_patient(cur, user['id'], patient_id):
                 raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient profile not found')
+            _reject_none_over_stored_list(cur, patient_id, values)
             cur.execute(sql, (*_params(values), values['allergens'], values['conditions'], patient_id))
             row = cur.fetchone()
     if row is None:
@@ -294,7 +313,7 @@ def list_assigned_roster(user: dict = Depends(require_roles('dietitian'))):
 
 
 class CreatePatientAccountPayload(ProfilePayload, EmailPayload):
-    full_name: str = Field(min_length=2, max_length=100)
+    full_name: SafeStr = Field(min_length=2, max_length=100)
 
     @field_validator('full_name')
     @classmethod
@@ -417,7 +436,7 @@ def _clean_food_list(items: list[str] | None, label: str) -> list[str]:
     cleaned: list[str] = []
     seen: set[str] = set()
     for raw in items:
-        name = raw.strip()
+        name = check_storable_text(raw).strip()
         if not name:
             raise ValueError(f'{label} cannot contain blank items')
         if len(name) > FOOD_ITEM_MAX_LENGTH:

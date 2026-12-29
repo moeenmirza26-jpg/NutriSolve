@@ -16,8 +16,9 @@ from psycopg.rows import dict_row
 from auth import require_roles
 from database import connect
 from patients import AllergenCode
+from validation import SafeRoute, check_storable_text
 
-router = APIRouter(prefix='/recipes', tags=['Recipes'])
+router = APIRouter(prefix='/recipes', tags=['Recipes'], route_class=SafeRoute)
 
 Unit = Literal['g', 'ml', 'piece']
 NUTRIENTS = ('calories_kcal', 'protein_g', 'carbs_g', 'fat_g', 'salt_g', 'free_sugars_g', 'saturated_fat_g')
@@ -27,7 +28,7 @@ RECIPE_COLUMNS = """id, name, servings, status, calories_kcal, protein_g, carbs_
 
 def _collapse_name(value: str, label: str, max_length: int) -> str:
     """Trims and collapses inner spaces, so 'Chana   Chaat ' is saved as 'Chana Chaat'."""
-    cleaned = ' '.join(value.split())
+    cleaned = ' '.join(check_storable_text(value).split())
     if not cleaned:
         raise ValueError(f'{label} cannot be blank')
     if len(cleaned) > max_length:
@@ -206,7 +207,7 @@ def replace_recipe(recipe_id: UUID, payload: RecipeIn, user: dict = Depends(requ
 
 
 @router.get('', response_model=list[RecipeOut])
-def list_recipes(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+def list_recipes(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=2**63 - 1),  # PostgreSQL bigint
                  user: dict = Depends(require_roles('admin', 'dietitian'))):
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
