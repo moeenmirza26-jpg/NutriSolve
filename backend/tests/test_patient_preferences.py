@@ -2,6 +2,7 @@
 
 import sys
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -15,7 +16,9 @@ import patients
 from auth import current_user
 from patients import router as patients_router
 
-GOOD = {"diet_type": "vegetarian", "liked_foods": ["Dal"], "disliked_foods": ["Karela"], "daily_budget_pkr": 1500}
+OPENED_AT = "2026-12-27T00:00:00.123456+00:00"
+GOOD = {"diet_type": "vegetarian", "liked_foods": ["Dal"], "disliked_foods": ["Karela"], "daily_budget_pkr": 1500,
+        "expected_updated_at": OPENED_AT}
 
 
 def body(**changes):
@@ -61,10 +64,10 @@ class PreferenceTests(unittest.TestCase):
                 "disliked_foods": ["Karela"], "daily_budget_pkr": 1500, "updated_at": "2026-12-27T00:00:00+00:00",
                 **extra}
 
-    def upsert_params(self, cursor):
+    def write_params(self, cursor):
         return cursor.execute.call_args_list[-1].args[1]
 
-    def upsert_sql(self, cursor):
+    def write_sql(self, cursor):
         return cursor.execute.call_args_list[-1].args[0]
 
     # --- patient, own preferences --------------------------------------
@@ -85,9 +88,9 @@ class PreferenceTests(unittest.TestCase):
             response = self.client.put("/patients/me/preferences", json=body())
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["liked_foods"], ["Dal"])
-        params = self.upsert_params(cursor)
-        self.assertEqual(params[0], self.user_id)   # the record belongs to the patient
-        self.assertEqual(params[-1], self.user_id)  # updated_by is the patient who saved
+        params = self.write_params(cursor)
+        self.assertEqual(params["patient_id"], self.user_id)  # the record belongs to the patient
+        self.assertEqual(params["updated_by"], self.user_id)  # updated_by is the patient who saved
 
         patch_connect, _ = self.db(self.saved_row(self.user_id))
         with patch_connect:
@@ -100,10 +103,47 @@ class PreferenceTests(unittest.TestCase):
         patch_connect, cursor = self.db(self.saved_row(self.user_id))
         with patch_connect:
             self.client.put("/patients/me/preferences", json=body())
-        sql = self.upsert_sql(cursor)
-        self.assertIn("ON CONFLICT (patient_id) DO UPDATE", sql)
-        self.assertIn("updated_at=NOW()", sql.replace(" ", ""))
-        self.assertIn("updated_by=EXCLUDED.updated_by", sql.replace(" ", ""))
+        sql = self.write_sql(cursor)
+        self.assertIn("updated_at=NOW()", sql)
+        self.assertIn("updated_by=%(updated_by)s", sql)
+
+    # --- saves made from outdated data -----------------------------------
+
+    def test_update_writes_only_the_version_the_form_was_opened_with(self):
+        self.as_user("patient")
+        patch_connect, cursor = self.db(self.saved_row(self.user_id))
+        with patch_connect:
+            self.client.put("/patients/me/preferences", json=body())
+        self.assertIn("AND updated_at=%(expected_updated_at)s", self.write_sql(cursor))
+        self.assertEqual(self.write_params(cursor)["expected_updated_at"], datetime.fromisoformat(OPENED_AT))
+
+    def test_first_save_never_overwrites_a_record_saved_meanwhile(self):
+        self.as_user("patient")
+        patch_connect, cursor = self.db(self.saved_row(self.user_id))
+        with patch_connect:
+            response = self.client.put("/patients/me/preferences", json=body(expected_updated_at=None))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("ON CONFLICT (patient_id) DO NOTHING", self.write_sql(cursor))
+
+    def test_outdated_save_is_409_for_patient_and_dietitian(self):
+        for expected in (OPENED_AT, None):
+            with self.subTest(expected=expected):
+                self.as_user("patient")
+                patch_connect, _ = self.db(None)  # no row written
+                with patch_connect:
+                    response = self.client.put("/patients/me/preferences", json=body(expected_updated_at=expected))
+                self.assertEqual(response.status_code, 409)
+                self.as_user("dietitian")
+                patch_connect, _ = self.db({"ok": 1}, None)
+                with patch_connect:
+                    response = self.client.put(f"/patients/assigned/{self.patient_id}/preferences",
+                                               json=body(expected_updated_at=expected))
+                self.assertEqual(response.status_code, 409)
+
+    def test_expected_updated_at_needs_a_time_zone(self):
+        self.as_user("patient")
+        response = self.client.put("/patients/me/preferences", json=body(expected_updated_at="2026-12-27T00:00:00"))
+        self.assertEqual(response.status_code, 422)
 
     # --- dietitian, assigned patient -------------------------------------
 
@@ -120,9 +160,9 @@ class PreferenceTests(unittest.TestCase):
         with patch_connect:
             response = self.client.put(f"/patients/assigned/{self.patient_id}/preferences", json=body(daily_budget_pkr=900))
         self.assertEqual(response.status_code, 200)
-        params = self.upsert_params(cursor)
-        self.assertEqual(params[0], self.patient_id)
-        self.assertEqual(params[-1], dietitian)     # updated_by is the dietitian who saved
+        params = self.write_params(cursor)
+        self.assertEqual(params["patient_id"], self.patient_id)
+        self.assertEqual(params["updated_by"], dietitian)  # updated_by is the dietitian who saved
 
     def test_unassigned_dietitian_gets_404_for_read_and_write(self):
         self.as_user("dietitian")
@@ -157,7 +197,7 @@ class PreferenceTests(unittest.TestCase):
 
     def test_put_with_a_missing_field_is_422(self):
         self.as_user("patient")
-        for field in ("diet_type", "liked_foods", "disliked_foods", "daily_budget_pkr"):
+        for field in ("diet_type", "liked_foods", "disliked_foods", "daily_budget_pkr", "expected_updated_at"):
             with self.subTest(missing=field):
                 response = self.client.put("/patients/me/preferences", json=body(**{field: _MISSING}))
                 self.assertEqual(response.status_code, 422)
@@ -168,7 +208,8 @@ class PreferenceTests(unittest.TestCase):
                                                   daily_budget_pkr=None))
         with patch_connect:
             response = self.client.put("/patients/me/preferences", json={
-                "diet_type": None, "liked_foods": [], "disliked_foods": [], "daily_budget_pkr": None})
+                "diet_type": None, "liked_foods": [], "disliked_foods": [], "daily_budget_pkr": None,
+                "expected_updated_at": None})
         self.assertEqual(response.status_code, 200)
 
     def test_unknown_field_is_422(self):

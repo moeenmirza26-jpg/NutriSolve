@@ -8,8 +8,13 @@ import {
 } from '../src/lib/foodPreferences.js'
 
 const backend = readFileSync(new URL('../../backend/patients.py', import.meta.url), 'utf8')
-const EMPTY = { diet_type: null, liked_foods: [], disliked_foods: [], daily_budget_pkr: null }
-const SAVED = { diet_type: 'no_beef', liked_foods: ['Daal'], disliked_foods: ['Karela'], daily_budget_pkr: 900 }
+const EMPTY = { diet_type: null, liked_foods: [], disliked_foods: [], daily_budget_pkr: null, updated_at: null }
+const UPDATED_AT = '2026-12-29T10:15:30.123456Z'
+const SAVED = {
+  diet_type: 'no_beef', liked_foods: ['Daal'], disliked_foods: ['Karela'], daily_budget_pkr: 900, updated_at: UPDATED_AT,
+}
+// The body a save should send for a record: the same answers, with updated_at as expected_updated_at.
+const sent = ({ updated_at, ...answers }) => ({ ...answers, expected_updated_at: updated_at })
 const form = (changes = {}) => ({ ...formFromPreferences(EMPTY), ...changes })
 const foods = (count) => Array.from({ length: count }, (_, i) => `Food ${i + 1}`)
 
@@ -23,8 +28,8 @@ test('the diet codes and limits match the API', () => {
 })
 
 test('a saved record and an empty record are both read', () => {
-  assert.deepEqual(readPreferences({ patient_id: 'x', updated_at: 'y', ...SAVED }), SAVED)
-  assert.deepEqual(readPreferences({ patient_id: null, updated_at: null, ...EMPTY }), EMPTY)
+  assert.deepEqual(readPreferences({ patient_id: 'x', ...SAVED }), SAVED)
+  assert.deepEqual(readPreferences({ patient_id: null, ...EMPTY }), EMPTY)
 })
 
 test('an error or malformed reply is never read as empty preferences', () => {
@@ -40,12 +45,17 @@ test('an error or malformed reply is never read as empty preferences', () => {
 })
 
 test('saving an unchanged form sends the saved record back', () => {
-  assert.deepEqual(preferencesToPayload(formFromPreferences(SAVED)), SAVED)
+  assert.deepEqual(preferencesToPayload(formFromPreferences(SAVED), SAVED.updated_at), sent(SAVED))
 })
 
-test('an empty form can be saved and still sends all four fields', () => {
+test('a save sends the time of the record it was opened from, exactly as the server wrote it', () => {
+  assert.equal(preferencesToPayload(form(), readPreferences(SAVED).updated_at).expected_updated_at, UPDATED_AT)
+  assert.equal(preferencesToPayload(form(), readPreferences(EMPTY).updated_at).expected_updated_at, null)
+})
+
+test('an empty form can be saved and still sends every field', () => {
   assert.deepEqual(preferencesErrors(form()), {})
-  assert.deepEqual(preferencesToPayload(form()), EMPTY)
+  assert.deepEqual(preferencesToPayload(form(), null), sent(EMPTY))
 })
 
 test('editing the form does not change the saved record', () => {

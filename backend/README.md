@@ -52,10 +52,12 @@ An unassigned patient gives the dietitian a 404. Admins are refused (403). A sig
 | `liked_foods` | list of text | Up to 30 items |
 | `disliked_foods` | list of text | Up to 30 items |
 | `daily_budget_pkr` | whole number or `null` | From 200 to 10000 |
+| `expected_updated_at` | date and time or `null` | `PUT` only. The `updated_at` from the `GET` the form was opened with, sent back unchanged. `null` when nothing was saved yet |
 
 **Rules**
 
-- `PUT` replaces the whole record. All four fields must be sent, although `null` and `[]` are allowed. A missing field returns 422, so a partial form cannot wipe saved data.
+- `PUT` replaces the whole record. All five fields must be sent, although `null` and `[]` are allowed. A missing field returns 422, so a partial form cannot wipe saved data.
+- A save made from outdated data returns 409 and changes nothing. This happens when the record was saved after the form was opened, for example by the dietitian while the patient was editing. Load the record again before saving.
 - A `GET` with nothing saved returns 200 with empty values (`null` and `[]`), not 404.
 - Each food item is trimmed. It must be 1 to 50 characters, and blank items return 422.
 - Duplicates are removed, ignoring capitals and extra spaces. The first spelling is kept.

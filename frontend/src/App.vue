@@ -496,6 +496,8 @@ const preferencesEditor = ref(null)
 const preferencesSaving = ref(false)
 const preferencesSaveError = ref('')
 const preferencesFieldErrors = ref({})
+// True when someone else saved the record after the form was opened.
+const preferencesConflict = ref(false)
 // Goes up with every request and every clear. A reply with an older number is ignored,
 // so one patient's preferences can never show on another patient's page.
 let preferencesRequest = 0
@@ -514,6 +516,7 @@ function closePreferencesEditor() {
   preferencesEditor.value = null
   preferencesSaveError.value = ''
   preferencesFieldErrors.value = {}
+  preferencesConflict.value = false
 }
 
 function preferencesUrl() {
@@ -560,17 +563,41 @@ async function openPreferencesEditor() {
   const person = user.value.role === 'patient' ? user.value : openPatientRow.value
   preferencesSaveError.value = ''
   preferencesFieldErrors.value = {}
+  preferencesConflict.value = false
   preferencesEditor.value = {
     patientNumber: person?.patient_number ?? null,
     fullName: person?.full_name ?? '',
     form: formFromPreferences(preferences.value),
+    updatedAt: preferences.value.updated_at,
+  }
+}
+
+// After a conflict: puts the latest saved answers in the open form, in place of what was entered.
+async function reloadPreferencesEditor() {
+  const editor = preferencesEditor.value
+  if (!editor || preferencesOpening.value) return
+  preferencesOpening.value = true
+  preferencesSaveError.value = ''
+  const loaded = await loadPreferences()
+  preferencesOpening.value = false
+  if (preferencesEditor.value !== editor) return
+  if (!loaded) {
+    preferencesSaveError.value = preferencesError.value
+    return
+  }
+  preferencesFieldErrors.value = {}
+  preferencesConflict.value = false
+  preferencesEditor.value = {
+    ...editor,
+    form: formFromPreferences(preferences.value),
+    updatedAt: preferences.value.updated_at,
   }
 }
 
 async function savePreferences() {
   const url = preferencesUrl()
   if (!url || !accessToken.value || !preferencesEditor.value || preferencesSaving.value) return
-  const { form } = preferencesEditor.value
+  const { form, updatedAt } = preferencesEditor.value
   if (Object.keys(preferencesErrors(form)).length) return
   const request = ++preferencesRequest
   preferencesSaving.value = true
@@ -580,10 +607,14 @@ async function savePreferences() {
     const response = await fetch(url, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken.value}` },
-      body: JSON.stringify(preferencesToPayload(form)),
+      body: JSON.stringify(preferencesToPayload(form, updatedAt)),
     })
     const data = await readJsonResponse(response)
     if (request !== preferencesRequest) return
+    if (response.status === 409) {
+      preferencesConflict.value = true
+      return
+    }
     if (response.status === 422) {
       const problems = preferencesServerErrors(data?.detail)
       preferencesFieldErrors.value = problems.fields
@@ -1220,7 +1251,10 @@ function logout() {
                   :saving="preferencesSaving"
                   :error="preferencesSaveError"
                   :field-errors="preferencesFieldErrors"
+                  :conflict="preferencesConflict"
+                  :reloading="preferencesOpening"
                   @save="savePreferences"
+                  @reload="reloadPreferencesEditor"
                   @close="closePreferencesEditor"
                 />
               </template>
@@ -1292,7 +1326,10 @@ function logout() {
                 :saving="preferencesSaving"
                 :error="preferencesSaveError"
                 :field-errors="preferencesFieldErrors"
+                :conflict="preferencesConflict"
+                :reloading="preferencesOpening"
                 @save="savePreferences"
+                @reload="reloadPreferencesEditor"
                 @close="closePreferencesEditor"
               />
               <PatientForm
