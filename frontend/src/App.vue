@@ -24,7 +24,8 @@ import NoneOrTextField from './components/NoneOrTextField.vue'
 import { House, Users, Calculator, CalendarDays, BookOpen, UserRound } from '@lucide/vue'
 import { validateAuth, authError, passwordHint, newPasswordError } from './authValidation.js'
 import { readInviteToken, inviteFailureState, resendErrorMessage, INVITE_UNREACHABLE_MESSAGE } from './invite.js'
-import { allergiesError, answersFromProfile, answersToPayload, conditionsError, emptyAnswers } from './lib/patientAnswers.js'
+import { allergiesError, conditionsError } from './lib/patientAnswers.js'
+import { emptyProfileForm, formFromProfile, profileFormToPayload } from './lib/patientProfile.js'
 import {
   formFromPreferences, preferencesErrors, preferencesRequestError, preferencesServerErrors,
   preferencesToPayload, readPreferences,
@@ -164,13 +165,6 @@ function profileFor(patientId) {
   return assignedPatients.value.find((patient) => patient.user_id === patientId)
 }
 
-function emptyProfileForm() {
-  return {
-    date_of_birth: '', height_cm: '', weight_kg: '',
-    activity_level: '', dietary_goal: '', ...emptyAnswers(),
-  }
-}
-
 function resetDietitianData() {
   assignedPatients.value = []
   roster.value = []
@@ -218,14 +212,7 @@ function openEditProfile(row) {
   if (!p) return
   editor.value = {
     mode: 'edit', patientId: row.patient_id, patientNumber: row.patient_number, fullName: row.full_name, email: '',
-    form: {
-      date_of_birth: p.date_of_birth ?? '',
-      height_cm: p.height_cm == null ? '' : String(p.height_cm),
-      weight_kg: p.weight_kg == null ? '' : String(p.weight_kg),
-      activity_level: p.activity_level ?? '',
-      dietary_goal: p.dietary_goal ?? '',
-      ...answersFromProfile(p),
-    },
+    form: formFromProfile(p),
   }
   editorError.value = ''
   editorNotice.value = ''
@@ -390,14 +377,7 @@ function clearPatientProfile() {
 }
 
 function mapPatientProfile(value) {
-  patientProfile.value = {
-    date_of_birth: value.date_of_birth ?? '',
-    height_cm: value.height_cm == null ? '' : String(value.height_cm),
-    weight_kg: value.weight_kg == null ? '' : String(value.weight_kg),
-    activity_level: value.activity_level ?? '',
-    dietary_goal: value.dietary_goal ?? '',
-    ...answersFromProfile(value),
-  }
+  patientProfile.value = formFromProfile(value)
 }
 
 async function loadPatientProfile() {
@@ -438,7 +418,7 @@ const PROFILE_REQUIRED_FIELDS = [
   ['height_cm', 'height'],
   ['weight_kg', 'weight'],
   ['activity_level', 'activity level'],
-  ['dietary_goal', 'dietary goal'],
+  ['dietary_goal', 'weight goal'],
 ]
 
 function requiredProfileError(p) {
@@ -450,17 +430,6 @@ function requiredProfileError(p) {
     allergiesError(p),
     conditionsError(p),
   ].filter(Boolean).join(' ')
-}
-
-function profileFormToPayload(p) {
-  return {
-    date_of_birth: p.date_of_birth || null,
-    height_cm: p.height_cm === '' ? null : Number(p.height_cm),
-    weight_kg: p.weight_kg === '' ? null : Number(p.weight_kg),
-    activity_level: p.activity_level || null,
-    dietary_goal: p.dietary_goal || null,
-    ...answersToPayload(p),
-  }
 }
 
 async function savePatientProfile() {

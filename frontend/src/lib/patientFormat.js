@@ -9,10 +9,16 @@ export const ACTIVITY_OPTIONS = [
   { value: 'very_active', label: 'Very active', description: 'Hard daily training or a physically demanding job' },
 ]
 
+// KAN-104: the goals a user can choose. Keep the values in step with validate_goal in backend/patients.py.
+export const GOAL_OPTIONS = [
+  { value: 'weight_loss', label: 'Lose weight' },
+  { value: 'maintenance', label: 'Maintain weight' },
+  { value: 'weight_gain', label: 'Gain weight' },
+]
+
+// Every goal a profile can have. general_health is no longer offered, but older profiles still have it.
 export const GOAL_LABELS = {
-  maintenance: 'Maintenance',
-  weight_loss: 'Weight loss',
-  weight_gain: 'Weight gain',
+  ...Object.fromEntries(GOAL_OPTIONS.map((option) => [option.value, option.label])),
   general_health: 'General health',
 }
 
