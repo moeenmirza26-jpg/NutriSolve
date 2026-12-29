@@ -11,7 +11,7 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import ActivityLevelSelect from '@/components/ActivityLevelSelect.vue'
 import DateOfBirthPicker from '@/components/DateOfBirthPicker.vue'
 import NoneOrTextField from '@/components/NoneOrTextField.vue'
-import { GOAL_LABELS } from '@/lib/patientFormat'
+import WeightGoalField from '@/components/WeightGoalField.vue'
 import { ALLERGEN_OPTIONS, CONDITION_OPTIONS, allergiesError, conditionsError } from '@/lib/patientAnswers'
 
 const props = defineProps({
@@ -70,7 +70,7 @@ function validate() {
   if (String(form.height_cm).trim() === '') found['editor-height'] = 'Enter the height in cm.'
   if (String(form.weight_kg).trim() === '') found['editor-weight'] = 'Enter the weight in kg.'
   if (!form.activity_level) found['editor-activity'] = 'Choose an activity level.'
-  if (!form.dietary_goal) found['editor-goal'] = 'Choose a dietary goal.'
+  if (!form.dietary_goal) found['editor-goal'] = 'Choose a weight goal.'
   const allergies = allergiesError(form)
   if (allergies) found['editor-allergies'] = allergies
   const conditions = conditionsError(form)
@@ -180,19 +180,7 @@ function keepEditing() {
             <p v-if="errors['editor-activity']" class="text-sm text-destructive">{{ errors['editor-activity'] }}</p>
           </div>
 
-          <div class="space-y-1.5">
-            <Label for="editor-goal">Dietary goal</Label>
-            <select
-              id="editor-goal"
-              v-model="editor.form.dietary_goal"
-              class="h-10 w-full rounded-lg border border-input bg-white px-3 text-[15px] text-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-ring"
-              :aria-invalid="!!errors['editor-goal']"
-            >
-              <option value="">Select a goal</option>
-              <option v-for="(label, value) in GOAL_LABELS" :key="value" :value="value">{{ label }}</option>
-            </select>
-            <p v-if="errors['editor-goal']" class="text-sm text-destructive">{{ errors['editor-goal'] }}</p>
-          </div>
+          <WeightGoalField id="editor-goal" v-model="editor.form.dietary_goal" :error="errors['editor-goal']" />
 
           <div class="space-y-1.5">
             <NoneOrTextField
