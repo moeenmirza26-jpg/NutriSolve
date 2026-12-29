@@ -14,6 +14,9 @@ import CalculatorPage from './components/CalculatorPage.vue'
 import MyProfilePage from './components/MyProfilePage.vue'
 import PreferencesCard from './components/PreferencesCard.vue'
 import PreferencesForm from './components/PreferencesForm.vue'
+import RecipesPage from './components/RecipesPage.vue'
+import RecipePage from './components/RecipePage.vue'
+import RecipeForm from './components/RecipeForm.vue'
 import InviteSentSheet from './components/InviteSentSheet.vue'
 import InvitePage from './components/InvitePage.vue'
 import ActivityLevelSelect from './components/ActivityLevelSelect.vue'
@@ -26,6 +29,10 @@ import {
   formFromPreferences, preferencesErrors, preferencesRequestError, preferencesServerErrors,
   preferencesToPayload, readPreferences,
 } from './lib/foodPreferences.js'
+import {
+  canManageRecipes, canViewRecipes, emptyRecipeForm, formFromRecipe, pageQuery, readRecipe, readRecipeList,
+  recipeErrors, recipeRequestError, recipeServerErrors, recipeToPayload, splitPage,
+} from './lib/recipes.js'
 
 // NutriSolve Sprint 1: authentication UI and role-aware navigation prototype.
 const landing = ref(window.location.pathname === '/')
@@ -631,9 +638,175 @@ async function savePreferences() {
 }
 
 
+// KAN-97: recipes. Admins create and edit them, dietitians only read them, and patients never request them.
+// Saving replaces the whole recipe, so the edit form opens only from a recipe that has just loaded.
+const recipePage = ref(0)
+const recipeList = ref({ rows: [], hasNext: false })
+const recipesLoading = ref(false)
+const recipesError = ref('')
+const openRecipeId = ref(null)
+const recipe = ref(null)
+const recipeError = ref('')
+const recipeNotice = ref('')
+const recipeOpening = ref(false)
+const recipeEditor = ref(null)
+const recipeSaving = ref(false)
+const recipeSaveError = ref('')
+const recipeFieldErrors = ref({})
+// Goes up with every request and every clear. A reply with an older number is ignored, as for preferences.
+let recipeRequest = 0
+
+function closeRecipeEditor() {
+  recipeEditor.value = null
+  recipeSaveError.value = ''
+  recipeFieldErrors.value = {}
+}
+
+function clearOpenRecipe() {
+  recipeRequest += 1
+  openRecipeId.value = null
+  recipe.value = null
+  recipeError.value = ''
+  recipeNotice.value = ''
+  recipeOpening.value = false
+  recipeSaving.value = false
+  closeRecipeEditor()
+}
+
+function clearRecipes() {
+  clearOpenRecipe()
+  recipePage.value = 0
+  recipeList.value = { rows: [], hasNext: false }
+  recipesLoading.value = false
+  recipesError.value = ''
+}
+
+async function loadRecipes(page = recipePage.value) {
+  if (!canViewRecipes(user.value?.role) || !accessToken.value) return
+  const request = ++recipeRequest
+  recipePage.value = page
+  recipesLoading.value = true
+  recipesError.value = ''
+  recipeList.value = { rows: [], hasNext: false }
+  try {
+    const response = await fetch(`/api/recipes?${pageQuery(page)}`, { headers: { Authorization: `Bearer ${accessToken.value}` } })
+    const data = await readJsonResponse(response)
+    if (request !== recipeRequest) return
+    if (!response.ok) throw new Error(recipeRequestError(response.status, data?.detail, 'Unable to load recipes.'))
+    const recipes = readRecipeList(data)
+    if (!recipes) throw new Error('Unexpected recipe list response.')
+    recipeList.value = splitPage(recipes)
+  } catch (err) {
+    if (request !== recipeRequest) return
+    recipesError.value = err instanceof TypeError
+      ? 'We could not reach NutriSolve. Check your connection and try again.'
+      : err instanceof Error ? err.message : 'Unable to load recipes.'
+  } finally {
+    if (request === recipeRequest) recipesLoading.value = false
+  }
+}
+
+// Returns true when the open recipe loaded and is still the one wanted.
+async function loadRecipe() {
+  if (!canViewRecipes(user.value?.role) || !accessToken.value || !openRecipeId.value) return false
+  const request = ++recipeRequest
+  recipeError.value = ''
+  recipeNotice.value = ''
+  try {
+    const response = await fetch(`/api/recipes/${encodeURIComponent(openRecipeId.value)}`, {
+      headers: { Authorization: `Bearer ${accessToken.value}` },
+    })
+    const data = await readJsonResponse(response)
+    if (request !== recipeRequest) return false
+    if (!response.ok) throw new Error(recipeRequestError(response.status, data?.detail, 'Unable to load this recipe.'))
+    const record = readRecipe(data)
+    if (!record) throw new Error('Unexpected recipe response.')
+    recipe.value = record
+    return true
+  } catch (err) {
+    if (request !== recipeRequest) return false
+    recipe.value = null
+    recipeError.value = err instanceof TypeError
+      ? 'We could not reach NutriSolve. Check your connection and try again.'
+      : err instanceof Error ? err.message : 'Unable to load this recipe.'
+    return false
+  }
+}
+
+function openRecipe(recipeId) {
+  clearOpenRecipe()
+  openRecipeId.value = recipeId
+  loadRecipe()
+}
+
+// The list is loaded again, on the same page, because a save may have changed it.
+function closeRecipe() {
+  clearOpenRecipe()
+  loadRecipes()
+}
+
+function openNewRecipe() {
+  if (!canManageRecipes(user.value?.role)) return
+  closeRecipeEditor()
+  recipeEditor.value = { id: '', status: '', form: emptyRecipeForm() }
+}
+
+// Loads the latest recipe first, so the form never starts from old or missing data.
+async function openRecipeEditor() {
+  if (!canManageRecipes(user.value?.role) || recipeOpening.value || recipeEditor.value) return
+  recipeOpening.value = true
+  const loaded = await loadRecipe()
+  recipeOpening.value = false
+  if (!loaded) return
+  closeRecipeEditor()
+  recipeEditor.value = { id: recipe.value.id, status: recipe.value.status, form: formFromRecipe(recipe.value) }
+}
+
+async function saveRecipe() {
+  if (!canManageRecipes(user.value?.role) || !accessToken.value || !recipeEditor.value || recipeSaving.value) return
+  const { id, form } = recipeEditor.value
+  if (Object.keys(recipeErrors(form)).length) return
+  const request = ++recipeRequest
+  recipeSaving.value = true
+  recipeSaveError.value = ''
+  recipeFieldErrors.value = {}
+  try {
+    const response = await fetch(id ? `/api/recipes/${encodeURIComponent(id)}` : '/api/recipes', {
+      method: id ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken.value}` },
+      body: JSON.stringify(recipeToPayload(form)),
+    })
+    const data = await readJsonResponse(response)
+    if (request !== recipeRequest) return
+    if (response.status === 409 || response.status === 422) {
+      const problems = recipeServerErrors(response.status, data?.detail)
+      recipeFieldErrors.value = problems.fields
+      recipeSaveError.value = problems.message
+      return
+    }
+    if (!response.ok) throw new Error(recipeRequestError(response.status, data?.detail, 'Could not save the recipe.'))
+    const record = readRecipe(data)
+    if (!record) throw new Error('We could not confirm the save. Check the recipe list before trying again.')
+    closeRecipeEditor()
+    openRecipeId.value = record.id
+    recipe.value = record
+    recipeNotice.value = id ? 'Recipe saved as a draft.' : 'Recipe added as a draft.'
+  } catch (err) {
+    if (request !== recipeRequest) return
+    recipeSaveError.value = err instanceof TypeError
+      ? 'We could not reach NutriSolve. The recipe may not be saved. Try again.'
+      : err instanceof Error ? err.message : 'Could not save the recipe.'
+  } finally {
+    if (request === recipeRequest) recipeSaving.value = false
+  }
+}
+
+
 function selectSection(sectionId) {
   activeSection.value = sectionId
   clearPreferences()
+  clearRecipes()
+  if (sectionId === 'recipes') loadRecipes()
   if (sectionId === 'patients') openPatientId.value = null
   if ((sectionId === 'profile' || sectionId === 'overview') && user.value?.role === 'patient') loadPatientProfile()
   if (sectionId === 'profile' && user.value?.role === 'patient') loadPreferences()
@@ -821,6 +994,7 @@ const roleNavigation = computed(() => {
         { id: 'overview', label: 'Home', icon: House },
         { id: 'patients', label: 'Patients', icon: Users },
         { id: 'nutrition', label: 'Calculator', icon: Calculator },
+        { id: 'recipes', label: 'Recipes', icon: BookOpen },
         { id: 'plans', label: 'Meal plans', icon: CalendarDays },
       ]
     case 'admin':
@@ -854,7 +1028,6 @@ const emptyStates = {
   plans: { icon: CalendarDays, title: 'Meal plans', text: 'Meal plans waiting for your review will appear here.' },
   myplans: { icon: CalendarDays, title: 'My plan', text: 'Your meal plan will appear here once your dietitian approves it.' },
   users: { icon: Users, title: 'People', text: 'Accounts and their roles will appear here.' },
-  recipes: { icon: BookOpen, title: 'Recipes', text: 'Recipes will appear here.' },
 }
 const fallbackEmptyState = { icon: House, title: 'Nothing here yet', text: 'Choose a section from the menu.' }
 const emptyState = computed(() => emptyStates[activeSection.value] ?? fallbackEmptyState)
@@ -943,6 +1116,7 @@ async function submitForm() {
     activeSection.value = 'overview'
     clearPatientProfile()
     resetDietitianData()
+    clearRecipes()
     nutritionResult.value = null
     if (user.value.role === 'dietitian') loadRoster()
     if (user.value.role === 'patient') loadPatientProfile()
@@ -966,6 +1140,7 @@ function logout() {
   activeSection.value = 'overview'
   clearPatientProfile()
   resetDietitianData()
+  clearRecipes()
   nutritionResult.value = null
   error.value = ''
   message.value = ''
@@ -1158,6 +1333,41 @@ function logout() {
                 :error="profileSaveError"
                 @save="savePatientProfile"
                 @close="closeMyEditor"
+              />
+            </div>
+            <div v-else-if="activeSection === 'recipes' && canViewRecipes(user.role)">
+              <RecipePage
+                v-if="openRecipeId"
+                :recipe="recipe"
+                :opening="recipeOpening"
+                :error="recipeError"
+                :notice="recipeNotice"
+                :can-manage="canManageRecipes(user.role)"
+                @back="closeRecipe"
+                @edit="openRecipeEditor"
+                @retry="loadRecipe"
+              />
+              <RecipesPage
+                v-else
+                :recipes="recipeList.rows"
+                :page="recipePage"
+                :has-next="recipeList.hasNext"
+                :loading="recipesLoading"
+                :error="recipesError"
+                :can-manage="canManageRecipes(user.role)"
+                @open="openRecipe"
+                @add="openNewRecipe"
+                @retry="loadRecipes()"
+                @page="loadRecipes"
+              />
+              <RecipeForm
+                v-if="recipeEditor"
+                :editor="recipeEditor"
+                :saving="recipeSaving"
+                :error="recipeSaveError"
+                :field-errors="recipeFieldErrors"
+                @save="saveRecipe"
+                @close="closeRecipeEditor"
               />
             </div>
       <EmptyState v-else :icon="emptyState.icon" :title="emptyState.title" :text="emptyState.text" />
