@@ -8,8 +8,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import ActivityLevelSelect from '@/components/ActivityLevelSelect.vue'
 import EmptyState from '@/components/EmptyState.vue'
-import AnimatedNumber from '@/components/AnimatedNumber.vue'
-import { activityLabel } from '@/lib/patientFormat'
+import NutritionEstimate from '@/components/NutritionEstimate.vue'
+import { SEX_OPTIONS } from '@/lib/nutrition'
 
 const props = defineProps({
   // { age, height_cm, weight_kg, equation_sex, activity_level }
@@ -24,18 +24,6 @@ const emit = defineEmits(['submit'])
 
 const title = ref(null)
 onMounted(() => nextTick(() => title.value?.focus()))
-
-const SEX_OPTIONS = [
-  { value: 'male', label: 'Male' },
-  { value: 'female', label: 'Female' },
-]
-
-// The usual acceptable ranges, as a share of energy. The API gives the grams; the bars show the share.
-const MACROS = [
-  { key: 'carbohydrates', label: 'Carbohydrate', color: '#C98A12', low: 45, high: 65 },
-  { key: 'protein', label: 'Protein', color: '#2C7DB5', low: 10, high: 35 },
-  { key: 'fat', label: 'Fat', color: '#A8447A', low: 20, high: 35 },
-]
 
 const selectClass =
   'h-10 w-full rounded-lg border border-input bg-white px-3 text-[15px] text-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-ring'
@@ -95,81 +83,9 @@ const selectClass =
         />
 
         <article v-else class="rounded-xl border border-border bg-white p-5" aria-live="polite">
-          <h3 class="text-[15px] font-semibold text-foreground">Energy</h3>
-          <div class="mt-2 divide-y divide-border">
-            <div class="flex items-center justify-between gap-4 py-3">
-              <div>
-                <p class="font-medium text-foreground">At rest</p>
-                <p class="text-sm text-muted-foreground">Mifflin–St Jeor equation</p>
-              </div>
-              <p class="font-semibold text-foreground"><AnimatedNumber :value="result.resting_energy_kcal" /> kcal a day</p>
-            </div>
-            <div class="flex items-center justify-between gap-4 py-3">
-              <div>
-                <p class="font-medium text-foreground">To maintain weight</p>
-                <p class="text-sm text-muted-foreground">
-                  Activity: {{ activityLabel(form.activity_level) }}, multiplied by {{ result.activity_multiplier }}
-                </p>
-              </div>
-              <p class="text-2xl font-semibold text-foreground"><AnimatedNumber :value="result.maintenance_energy_kcal" /> kcal a day</p>
-            </div>
-          </div>
-          <p class="text-sm text-muted-foreground">Age group {{ result.age_group }}</p>
-
-          <h3 class="mt-6 text-[15px] font-semibold text-foreground">Nutrients</h3>
-          <p class="mt-1 text-sm text-muted-foreground">Each range stands alone. They do not add up to one meal plan.</p>
-          <ul class="mt-3 space-y-4">
-            <li v-for="macro in MACROS" :key="macro.key">
-              <div class="flex items-start justify-between gap-3">
-                <div>
-                  <p class="font-medium text-foreground">{{ macro.label }}</p>
-                  <p class="text-sm text-muted-foreground">Usual range {{ macro.low }} to {{ macro.high }}% of energy</p>
-                </div>
-                <p class="text-right font-medium text-foreground">
-                  {{ result[macro.key].minimum_g }}–{{ result[macro.key].maximum_g }} g a day
-                </p>
-              </div>
-              <div class="relative mt-2 h-1.5 rounded-full bg-muted" aria-hidden="true">
-                <span
-                  class="calc-bar absolute inset-y-0 rounded-full"
-                  :style="{ left: `${macro.low}%`, width: `${macro.high - macro.low}%`, background: macro.color }"
-                />
-              </div>
-            </li>
-          </ul>
-
-          <dl class="mt-6 grid gap-3 border-t border-border pt-4 text-sm sm:grid-cols-3">
-            <div>
-              <dt class="text-muted-foreground">Fibre guide</dt>
-              <dd class="font-medium text-foreground">{{ result.fiber_reference_g }} g a day</dd>
-            </div>
-            <div>
-              <dt class="text-muted-foreground">Carbohydrate RDA</dt>
-              <dd class="font-medium text-foreground">{{ result.carbohydrate_rda_g }} g a day</dd>
-            </div>
-            <div>
-              <dt class="text-muted-foreground">Protein RDA</dt>
-              <dd class="font-medium text-foreground">{{ result.protein_rda_g }} g a day</dd>
-            </div>
-          </dl>
-
-          <p class="mt-4 rounded-lg bg-muted p-3 text-sm text-foreground">{{ result.warning }}</p>
+          <NutritionEstimate :result="result" :activity-level="form.activity_level" />
         </article>
       </div>
     </div>
   </section>
 </template>
-
-<style scoped>
-/* Bars grow from the left when a result appears. Transform only, so nothing shifts. */
-@media (prefers-reduced-motion: no-preference) {
-  .calc-bar {
-    transform-origin: left;
-    animation: calc-bar-grow 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-  }
-  @keyframes calc-bar-grow {
-    from { transform: scaleX(0); }
-    to { transform: scaleX(1); }
-  }
-}
-</style>
