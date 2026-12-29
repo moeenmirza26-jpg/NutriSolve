@@ -8,8 +8,9 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 from auth import require_roles
+from validation import SafeRoute
 
-router = APIRouter(prefix='/nutrition', tags=['Nutrition Calculator'])
+router = APIRouter(prefix='/nutrition', tags=['Nutrition Calculator'], route_class=SafeRoute)
 ACTIVITY_FACTORS = {'sedentary': 1.2, 'light': 1.375, 'moderate': 1.55, 'active': 1.725, 'very_active': 1.9}
 
 class NutritionInput(BaseModel):

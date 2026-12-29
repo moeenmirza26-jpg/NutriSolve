@@ -29,6 +29,7 @@ Patient profiles have two kinds of answer. Send both.
 - A free-text field may be empty only when its list has at least one code.
 - Free text "None" (any capitals) cannot be sent with a non-empty list. Use one or the other.
 - With no list and no codes, the free text still has to be answered: enter "None" if there are none.
+- On an update, "None" returns 422 if the list is left out and the stored list still has codes. Send `[]` to clear it.
 
 ## Food preferences and daily budget (for the form)
 

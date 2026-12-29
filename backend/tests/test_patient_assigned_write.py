@@ -100,7 +100,7 @@ class AssignedPatientWriteTests(unittest.TestCase):
     def test_dietitian_edits_assigned_patient_profile(self):
         self.set_role("dietitian")
         updated = {**self.stored_row(), "weight_kg": 68.5}
-        patch_connect, _ = self.mock_db([{"ok": 1}, updated])
+        patch_connect, _ = self.mock_db([{"ok": 1}, {"allergens": [], "conditions": []}, updated])
         with patch_connect:
             response = self.client.put(f"/patients/assigned/{self.patient_id}",
                                        json={**BODY, "weight_kg": 68.5})
@@ -118,7 +118,7 @@ class AssignedPatientWriteTests(unittest.TestCase):
 
     def test_edit_when_no_profile_exists_returns_404(self):
         self.set_role("dietitian")
-        patch_connect, _ = self.mock_db([{"ok": 1}, None])
+        patch_connect, _ = self.mock_db([{"ok": 1}, None, None])  # assigned, no stored lists, no row updated
         with patch_connect:
             response = self.client.put(f"/patients/assigned/{self.patient_id}", json=BODY)
         self.assertEqual(response.status_code, 404)

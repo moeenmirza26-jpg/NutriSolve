@@ -50,7 +50,7 @@ def invite_status(*, expires_at: datetime | None, sent: bool, accepted_at: datet
 def deliver_invite(patient_id: UUID, token: str, to: str, patient_name: str, dietitian_name: str) -> bool:
     """Send the invite email, then mark the invite as sent. Call only after the account transaction has committed.
 
-    Returns False on any failure, including a missing setting. Logs the error type only.
+    Returns False on any failure, including a missing setting or a failed database update. Logs the error type only.
     """
     try:
         link = f"{mailer.app_base_url().rstrip('/')}/invite#token={token}"
@@ -59,9 +59,14 @@ def deliver_invite(patient_id: UUID, token: str, to: str, patient_name: str, die
         logger.error("Invite email failed (%s)", type(exc).__name__)
         return False
     # The hash match means an older send cannot mark a newer invite as sent.
-    with connect() as conn:
-        conn.execute(
-            "UPDATE patient_invites SET sent = TRUE, updated_at = NOW() WHERE patient_id = %s AND token_hash = %s",
-            (patient_id, hash_token(token)),
-        )
+    try:
+        with connect() as conn:
+            conn.execute(
+                "UPDATE patient_invites SET sent = TRUE, updated_at = NOW() WHERE patient_id = %s AND token_hash = %s",
+                (patient_id, hash_token(token)),
+            )
+    except Exception as exc:  # the account is already committed, so the request must not fail
+        # The stored status stays "failed", so report the same. Resending recovers.
+        logger.error("Invite could not be marked as sent (%s)", type(exc).__name__)
+        return False
     return True

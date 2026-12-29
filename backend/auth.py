@@ -23,8 +23,9 @@ from psycopg.rows import dict_row
 
 from database import connect
 from invites import hash_token
+from validation import SafeRoute, SafeStr
 
-router = APIRouter(prefix="/auth", tags=["Authentication"])
+router = APIRouter(prefix="/auth", tags=["Authentication"], route_class=SafeRoute)
 _passwords = PasswordHash.recommended()
 _bearer = HTTPBearer(auto_error=False)
 _TOKEN_TTL_MINUTES = 30
@@ -56,9 +57,9 @@ class EmailPayload(BaseModel):
 
 class RegisterPayload(EmailPayload):
     model_config = ConfigDict(extra="forbid")
-    full_name: str = Field(min_length=2, max_length=100)
+    full_name: SafeStr = Field(min_length=2, max_length=100)
     email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
+    password: SafeStr = Field(min_length=8, max_length=128)
 
     @field_validator("password")
     @classmethod
@@ -69,13 +70,13 @@ class RegisterPayload(EmailPayload):
 
 class LoginPayload(EmailPayload):
     email: EmailStr
-    password: str
+    password: SafeStr
 
 
 class ChangePasswordPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    current_password: str = Field(min_length=1, max_length=128)
-    new_password: str = Field(min_length=8, max_length=128)
+    current_password: SafeStr = Field(min_length=1, max_length=128)
+    new_password: SafeStr = Field(min_length=8, max_length=128)
 
     @field_validator("new_password")
     @classmethod
@@ -261,11 +262,11 @@ INVITE_EXPIRED = "This link has expired."
 
 class InviteTokenPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    token: str = Field(min_length=1, max_length=200)
+    token: SafeStr = Field(min_length=1, max_length=200)
 
 
 class InviteAcceptPayload(InviteTokenPayload):
-    new_password: str = Field(min_length=8, max_length=128)
+    new_password: SafeStr = Field(min_length=8, max_length=128)
 
     @field_validator("new_password")
     @classmethod

@@ -144,7 +144,7 @@ class ListEndpointTests(unittest.TestCase):
 
     def test_patient_update_without_lists_keeps_stored_lists(self):
         self.as_user("patient")
-        patch_connect, cursor = self.db(self.stored_row(self.user_id, allergens=["milk"]))
+        patch_connect, cursor = self.db({"allergens": [], "conditions": []}, self.stored_row(self.user_id, allergens=["milk"]))
         with patch_connect:
             response = self.client.put("/patients/me", json=body(allergies="Other: dust"))
         self.assertEqual(response.status_code, 200)
@@ -156,7 +156,7 @@ class ListEndpointTests(unittest.TestCase):
 
     def test_empty_list_is_sent_as_empty_and_clears(self):
         self.as_user("patient")
-        patch_connect, cursor = self.db(self.stored_row(self.user_id, allergens=[]))
+        patch_connect, cursor = self.db({"allergens": [], "conditions": []}, self.stored_row(self.user_id, allergens=[]))
         with patch_connect:
             response = self.client.put("/patients/me", json=body(allergens=[]))
         self.assertEqual(response.status_code, 200)
@@ -191,7 +191,7 @@ class ListEndpointTests(unittest.TestCase):
 
     def test_assigned_dietitian_edits_lists(self):
         self.as_user("dietitian")
-        patch_connect, cursor = self.db({"ok": 1}, self.stored_row(self.patient_id, allergens=["sesame"]))
+        patch_connect, cursor = self.db({"ok": 1}, {"allergens": [], "conditions": []}, self.stored_row(self.patient_id, allergens=["sesame"]))
         with patch_connect:
             response = self.client.put(f"/patients/assigned/{self.patient_id}",
                                        json=body(allergens=["sesame"]))
