@@ -91,6 +91,16 @@ Errors: 401 when signed out, 403 for the wrong role, 404 for a missing recipe, 4
 | `salt_g` | per serving, 0 to 50 grams |
 | `ingredients` | list of 1 to 50 ingredients |
 
+**Planning fields (for the meal planner)**, all optional:
+
+| Field | Rule |
+|---|---|
+| `meal_type` | `breakfast`, `lunch`, `dinner` or `snack` |
+| `diet_type` | what the dish contains: `vegetarian`, `beef`, `fish` or `other_meat` |
+| `cost_per_serving_pkr` | whole number, 1 to 10000 |
+
+On `PUT`, a planning field that is left out keeps its stored value, and `null` clears it. Existing databases need `init_recipe_planning_db.py` run once.
+
 Leave a nutrient out, or send `null`, when it is unknown. It is stored and returned as `null`, never as 0. The status is set by the server: a new recipe is `draft`, and any edit sets it back to `draft`. Approval is not in this release.
 
 **Ingredient fields**
