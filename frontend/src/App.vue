@@ -26,7 +26,7 @@ import { House, Users, Calculator, CalendarDays, BookOpen, UserRound } from '@lu
 import { validateAuth, authError, passwordHint, newPasswordError } from './authValidation.js'
 import { readInviteToken, inviteFailureState, resendErrorMessage, INVITE_UNREACHABLE_MESSAGE } from './invite.js'
 import { allergiesError, conditionsError } from './lib/patientAnswers.js'
-import { emptyProfileForm, formFromProfile, profileFormToPayload } from './lib/patientProfile.js'
+import { emptyProfileForm, formFromProfile, profileFormToPayload, profileFormToUpdate } from './lib/patientProfile.js'
 import { estimateInputs, estimateRequestError, readEstimate } from './lib/nutrition.js'
 import {
   formFromPreferences, preferencesErrors, preferencesRequestError, preferencesServerErrors,
@@ -158,6 +158,9 @@ const profileSaveError = ref('')
 const myProfile = ref(null)
 const profileLoaded = ref(false)
 const myEditor = ref(null)
+const profileConflict = ref(false)
+const profileReloading = ref(false)
+const myEditorKey = ref(0)
 
 // PB-035: dietitian dashboard. Only uses protected, assignment-scoped endpoints.
 const assignedPatients = ref([])
@@ -171,6 +174,11 @@ const assignedError = ref('')
 const editor = ref(null)
 const editorSaving = ref(false)
 const editorError = ref('')
+// True after a save was rejected because someone else saved the profile first.
+const editorConflict = ref(false)
+const editorReloading = ref(false)
+// Changing the key rebuilds the form, so it starts again from the reloaded profile.
+const editorKey = ref(0)
 const editorNotice = ref('')
 const patientSearch = ref('')
 const patientFilter = ref('all')
@@ -241,6 +249,9 @@ function resetDietitianData() {
 }
 
 function closeEditor() {
+  // The list still holds the old profile after a rejected save.
+  if (editorConflict.value) loadAssignedPatients()
+  editorConflict.value = false
   editor.value = null
   editorError.value = ''
   editorNotice.value = ''
@@ -252,12 +263,14 @@ function dismissInviteSent() {
 }
 
 function openCreateAccount() {
+  editorConflict.value = false
   editor.value = { mode: 'account', patientId: '', patientNumber: null, fullName: '', email: '', form: emptyProfileForm() }
   editorError.value = ''
   editorNotice.value = ''
 }
 
 function openCreateProfile(item) {
+  editorConflict.value = false
   editor.value = {
     mode: 'create', patientId: item.patient_id, patientNumber: item.patient_number,
     fullName: item.full_name, email: '', form: emptyProfileForm(),
@@ -269,6 +282,7 @@ function openCreateProfile(item) {
 function openEditProfile(row) {
   const p = row.profile
   if (!p) return
+  editorConflict.value = false
   editor.value = {
     mode: 'edit', patientId: row.patient_id, patientNumber: row.patient_number, fullName: row.full_name, email: '',
     form: formFromProfile(p),
@@ -379,13 +393,17 @@ async function saveAssignedProfile() {
     const response = await fetch(`/api/patients/assigned/${encodeURIComponent(current.patientId)}`, {
       method: mode === 'create' ? 'POST' : 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken.value}` },
-      body: JSON.stringify(profileFormToPayload(form)),
+      body: JSON.stringify(mode === 'create' ? profileFormToPayload(form) : profileFormToUpdate(form)),
     })
     const data = await readJsonResponse(response)
     if (!response.ok) {
       if (response.status === 401) throw new Error('Session expired. Please sign in again.')
       if (response.status === 403) throw new Error('This account does not have dietitian access or must change its password first.')
       if (response.status === 404) throw new Error('This patient is not assigned to you, or no profile exists for them yet.')
+      if (response.status === 409 && mode === 'edit') {
+        editorConflict.value = true
+        return
+      }
       if (response.status === 409) throw new Error('A profile already exists for this patient. Use Edit instead.')
       if (response.status === 422) throw new Error('Check the date, height, weight and selected options.')
       throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save patient profile.')
@@ -400,6 +418,30 @@ async function saveAssignedProfile() {
     editorError.value = err instanceof Error ? err.message : 'Could not save patient profile.'
   } finally {
     editorSaving.value = false
+  }
+}
+
+// After a rejected save: fetch this patient's latest profile and start the form again from it.
+async function reloadAssignedEditor() {
+  const current = editor.value
+  if (!current || editorReloading.value) return
+  editorReloading.value = true
+  editorError.value = ''
+  try {
+    const response = await fetch(`/api/patients/assigned/${encodeURIComponent(current.patientId)}`, {
+      headers: { Authorization: `Bearer ${accessToken.value}` },
+    })
+    const data = await readJsonResponse(response)
+    if (!response.ok) throw new Error('Could not load the latest answers. Try again.')
+    if (editor.value !== current) return
+    editor.value = { ...current, form: formFromProfile(data) }
+    editorKey.value += 1
+    editorConflict.value = false
+    loadAssignedPatients()
+  } catch {
+    editorError.value = 'Could not load the latest answers. Try again.'
+  } finally {
+    editorReloading.value = false
   }
 }
 
@@ -434,6 +476,7 @@ function clearPatientProfile() {
   myProfile.value = null
   profileLoaded.value = false
   myEditor.value = null
+  profileConflict.value = false
   profileError.value = ''
   profileSaveError.value = ''
   profileNotice.value = ''
@@ -512,11 +555,15 @@ async function savePatientProfile() {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${accessToken.value}`,
       },
-      body: JSON.stringify(profileFormToPayload(patientProfile.value)),
+      body: JSON.stringify(profileFormToUpdate(patientProfile.value)),
     })
     const data = await readJsonResponse(response)
     if (!response.ok) {
       if (response.status === 401) throw new Error('Session expired. Please sign in again.')
+      if (response.status === 409) {
+        profileConflict.value = true
+        return
+      }
       if (response.status === 422) throw new Error('Check the date, height, weight and selected options.')
       throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save profile.')
     }
@@ -537,13 +584,32 @@ function openMyProfileEditor() {
   else patientProfile.value = emptyProfileForm()
   profileNotice.value = ''
   profileSaveError.value = ''
+  profileConflict.value = false
   myEditor.value = {
     mode: 'self', patientId: '', patientNumber: user.value?.patient_number ?? null,
     fullName: user.value?.full_name ?? '', email: '', form: patientProfile.value,
   }
 }
 
+// After a rejected save: fetch the latest profile and start the form again from it.
+async function reloadMyEditor() {
+  if (profileReloading.value) return
+  profileReloading.value = true
+  profileSaveError.value = ''
+  await loadPatientProfile()
+  profileReloading.value = false
+  if (!myProfile.value) {
+    profileSaveError.value = 'Could not load the latest answers. Try again.'
+    return
+  }
+  if (!myEditor.value) return
+  openMyProfileEditor()
+  myEditorKey.value += 1
+}
+
 function closeMyEditor() {
+  if (profileConflict.value) loadPatientProfile()
+  profileConflict.value = false
   myEditor.value = null
   profileSaveError.value = ''
 }
@@ -1354,9 +1420,13 @@ function logout() {
               </template>
               <PatientForm
                 v-if="editor"
+                :key="editorKey"
                 :editor="editor"
                 :saving="editorSaving"
                 :error="editorError"
+                :conflict="editorConflict"
+                :reloading="editorReloading"
+                @reload="reloadAssignedEditor"
                 @save="saveAssignedProfile"
                 @close="closeEditor"
               />
@@ -1414,9 +1484,13 @@ function logout() {
               />
               <PatientForm
                 v-if="myEditor"
+                :key="myEditorKey"
                 :editor="myEditor"
                 :saving="profileSaving"
                 :error="profileSaveError"
+                :conflict="profileConflict"
+                :reloading="profileReloading"
+                @reload="reloadMyEditor"
                 @save="savePatientProfile"
                 @close="closeMyEditor"
               />

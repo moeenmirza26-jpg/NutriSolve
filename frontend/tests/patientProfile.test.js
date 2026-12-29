@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { GOAL_LABELS, GOAL_OPTIONS, goalLabel } from '../src/lib/patientFormat.js'
-import { emptyProfileForm, formFromProfile, profileFormToPayload } from '../src/lib/patientProfile.js'
+import { emptyProfileForm, formFromProfile, profileFormToPayload, profileFormToUpdate } from '../src/lib/patientProfile.js'
 
 // A profile as the API returns it. Decimals arrive as strings.
 const saved = (changes = {}) => ({
@@ -64,4 +64,15 @@ test('the profile pages have a label for every goal', () => {
   assert.equal(goalLabel('weight_gain'), 'Gain weight')
   assert.equal(goalLabel('general_health'), 'General health')
   assert.equal(goalLabel(null), '')
+})
+
+test('saving over a profile sends back the time it was last saved', () => {
+  const opened = '2026-12-29T10:00:00.123456Z'
+  const form = formFromProfile(saved({ updated_at: opened }))
+  assert.equal(profileFormToUpdate(form).expected_updated_at, opened)
+})
+
+test('a first profile has no saved time, and creating one does not send the field', () => {
+  assert.equal(profileFormToUpdate(emptyProfileForm()).expected_updated_at, null)
+  assert.equal('expected_updated_at' in profileFormToPayload(emptyProfileForm()), false)
 })

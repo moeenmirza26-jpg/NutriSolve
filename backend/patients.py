@@ -91,6 +91,11 @@ class ProfilePayload(BaseModel):
         return self
 
 
+class ProfileUpdatePayload(ProfilePayload):
+    """expected_updated_at is the updated_at the form was opened with, or null when no profile was saved yet."""
+    expected_updated_at: AwareDatetime | None
+
+
 # Read model: optional fields so that profiles saved before KAN-44 still load.
 class ProfileOut(BaseModel):
     user_id: UUID
@@ -103,6 +108,7 @@ class ProfileOut(BaseModel):
     medical_conditions: str = ''
     allergens: list[str] = []
     conditions: list[str] = []
+    updated_at: datetime | None = None
 
 
 class AssignedPatientOut(ProfileOut):
@@ -115,16 +121,16 @@ _FIELDS = ('date_of_birth', 'height_cm', 'weight_kg', 'activity_level',
 
 _SELECT_PROFILE = """SELECT user_id, date_of_birth, height_cm, weight_kg,
                             activity_level, dietary_goal, allergies, medical_conditions,
-                            allergens, conditions
+                            allergens, conditions, updated_at
                      FROM patient_profiles WHERE user_id=%s"""
 
 _RETURNING = """RETURNING user_id, date_of_birth, height_cm, weight_kg,
                           activity_level, dietary_goal, allergies, medical_conditions,
-                          allergens, conditions"""
+                          allergens, conditions, updated_at"""
 
 _SELECT_ASSIGNED = """SELECT p.user_id, u.full_name, u.patient_number, p.date_of_birth, p.height_cm, p.weight_kg,
                               p.activity_level, p.dietary_goal, p.allergies, p.medical_conditions,
-                              p.allergens, p.conditions
+                              p.allergens, p.conditions, p.updated_at
                        FROM patient_profiles p
                        JOIN auth_users u ON u.id=p.user_id"""
 
@@ -139,6 +145,10 @@ def _load_profile(user_id: UUID):
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(_SELECT_PROFILE, (user_id,))
             return cur.fetchone()
+
+
+def _profile_changed() -> HTTPException:
+    return HTTPException(status.HTTP_409_CONFLICT, 'This profile has changed since you opened it')
 
 
 def _reject_none_over_stored_list(cur, patient_id: UUID, values: dict) -> None:
@@ -166,9 +176,10 @@ def get_my_profile(user: dict = Depends(require_roles('patient'))):
 
 
 @router.put('/me', response_model=ProfileOut)
-def upsert_my_profile(payload: ProfilePayload, user: dict = Depends(require_roles('patient'))):
+def upsert_my_profile(payload: ProfileUpdatePayload, user: dict = Depends(require_roles('patient'))):
     values = payload.model_dump()
     # A list left out keeps the stored list on update. On insert, it becomes an empty list.
+    # The last WHERE allows the update only if nobody has saved since the form was opened.
     sql = """INSERT INTO patient_profiles
                 (user_id, date_of_birth, height_cm, weight_kg, activity_level,
                  dietary_goal, allergies, medical_conditions, allergens, conditions)
@@ -184,14 +195,19 @@ def upsert_my_profile(payload: ProfilePayload, user: dict = Depends(require_role
                  allergens=COALESCE(%s::text[], patient_profiles.allergens),
                  conditions=COALESCE(%s::text[], patient_profiles.conditions),
                  updated_at=NOW()
+                WHERE patient_profiles.updated_at=%s
              """ + _RETURNING
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             _reject_none_over_stored_list(cur, user['id'], values)
             cur.execute(sql, (user['id'], *_params(values),
                               values['allergens'], values['conditions'],
-                              values['allergens'], values['conditions']))
-            return cur.fetchone()
+                              values['allergens'], values['conditions'],
+                              values['expected_updated_at']))
+            row = cur.fetchone()
+    if row is None:
+        raise _profile_changed()
+    return row
 
 
 @router.get('/assigned', response_model=list[AssignedPatientOut])
@@ -250,7 +266,7 @@ def create_assigned_patient_profile(patient_id: UUID, payload: ProfilePayload,
 
 
 @router.put('/assigned/{patient_id}', response_model=ProfileOut)
-def update_assigned_patient_profile(patient_id: UUID, payload: ProfilePayload,
+def update_assigned_patient_profile(patient_id: UUID, payload: ProfileUpdatePayload,
                                     user: dict = Depends(require_roles('dietitian'))):
     values = payload.model_dump()
     assignments = ', '.join(f'{field}=%s' for field in _FIELDS)
@@ -258,15 +274,21 @@ def update_assigned_patient_profile(patient_id: UUID, payload: ProfilePayload,
                               allergens=COALESCE(%s::text[], allergens),
                               conditions=COALESCE(%s::text[], conditions),
                               updated_at=NOW()
-                            WHERE user_id=%s
+                            WHERE user_id=%s AND updated_at=%s
                             """ + _RETURNING)
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             if not _is_assigned_patient(cur, user['id'], patient_id):
                 raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient profile not found')
             _reject_none_over_stored_list(cur, patient_id, values)
-            cur.execute(sql, (*_params(values), values['allergens'], values['conditions'], patient_id))
+            cur.execute(sql, (*_params(values), values['allergens'], values['conditions'],
+                              patient_id, values['expected_updated_at']))
             row = cur.fetchone()
+            if row is None:
+                # Nothing was updated: either the profile changed, or there is no profile yet.
+                cur.execute('SELECT 1 FROM patient_profiles WHERE user_id=%s', (patient_id,))
+                if cur.fetchone() is not None:
+                    raise _profile_changed()
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient profile not found')
     return row

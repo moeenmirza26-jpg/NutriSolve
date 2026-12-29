@@ -20,9 +20,12 @@ const props = defineProps({
   saving: { type: Boolean, default: false },
   // A server message, shown above the buttons.
   error: { type: String, default: '' },
+  // True when the save was rejected because the profile changed after the form was opened.
+  conflict: { type: Boolean, default: false },
+  reloading: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['save', 'close'])
+const emit = defineEmits(['save', 'close', 'reload'])
 
 // Field ids in the order they appear on the form. The first error in this order gets focus.
 const FIELD_ORDER = [
@@ -87,6 +90,7 @@ watch(
 )
 
 async function submit() {
+  if (props.saving || props.conflict) return
   submitted.value = true
   errors.value = validate()
   const first = FIELD_ORDER.find((id) => errors.value[id])
@@ -223,9 +227,21 @@ function keepEditing() {
           <p v-if="error" class="rounded-lg bg-destructive-soft px-3 py-2 text-sm text-destructive" role="alert">{{ error }}</p>
         </div>
 
+        <!-- Outside the scrolling fields, so it is always in view after a rejected save -->
+        <div v-if="conflict" class="border-t border-border bg-warning-soft p-4" role="alert">
+          <p class="font-medium text-foreground">Your changes were not saved</p>
+          <p class="mt-1 text-sm text-muted-foreground">
+            This profile has changed since you opened this form.
+            Load the latest answers, then make your changes again. This replaces what you entered here.
+          </p>
+          <Button type="button" class="mt-3" :disabled="reloading" @click="emit('reload')">
+            {{ reloading ? 'Loading...' : 'Load latest answers' }}
+          </Button>
+        </div>
+
         <SheetFooter class="flex-row justify-end gap-2 border-t border-border p-4">
           <Button type="button" variant="outline" :disabled="saving" @click="requestClose">Cancel</Button>
-          <Button type="submit" :disabled="saving">{{ submitLabel }}</Button>
+          <Button type="submit" :disabled="saving || conflict">{{ submitLabel }}</Button>
         </SheetFooter>
       </form>
     </SheetContent>

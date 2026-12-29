@@ -25,6 +25,7 @@ VALID = {
     "medical_conditions": "None",
 }
 REQUIRED = list(VALID)
+EDIT = {**VALID, "expected_updated_at": "2026-12-29T10:00:00Z"}
 
 
 class RequiredProfileFieldTests(unittest.TestCase):
@@ -69,7 +70,7 @@ class RequiredProfileFieldTests(unittest.TestCase):
 
     def test_patient_profile_save_rejects_missing_required_field(self):
         self.as_role("patient")
-        body = {k: v for k, v in VALID.items() if k != "dietary_goal"}
+        body = {k: v for k, v in EDIT.items() if k != "dietary_goal"}
         with patch("patients.connect") as connect:
             response = self.client.put("/patients/me", json=body)
         self.assertEqual(response.status_code, 422)
@@ -78,7 +79,7 @@ class RequiredProfileFieldTests(unittest.TestCase):
     def test_patient_profile_save_rejects_blank_allergies(self):
         self.as_role("patient")
         with patch("patients.connect") as connect:
-            response = self.client.put("/patients/me", json={**VALID, "allergies": " "})
+            response = self.client.put("/patients/me", json={**EDIT, "allergies": " "})
         self.assertEqual(response.status_code, 422)
         connect.assert_not_called()
 
@@ -93,7 +94,7 @@ class RequiredProfileFieldTests(unittest.TestCase):
     def test_dietitian_edit_rejects_blank_medical_conditions(self):
         self.as_role("dietitian")
         with patch("patients.connect") as connect:
-            response = self.client.put(f"/patients/assigned/{uuid4()}", json={**VALID, "medical_conditions": ""})
+            response = self.client.put(f"/patients/assigned/{uuid4()}", json={**EDIT, "medical_conditions": ""})
         self.assertEqual(response.status_code, 422)
         connect.assert_not_called()
 

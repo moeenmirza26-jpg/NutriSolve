@@ -4,7 +4,7 @@ import { answersFromProfile, answersToPayload, emptyAnswers } from './patientAns
 export function emptyProfileForm() {
   return {
     date_of_birth: '', height_cm: '', weight_kg: '',
-    activity_level: '', dietary_goal: '', ...emptyAnswers(),
+    activity_level: '', dietary_goal: '', updated_at: null, ...emptyAnswers(),
   }
 }
 
@@ -17,6 +17,8 @@ export function formFromProfile(profile) {
     activity_level: profile.activity_level ?? '',
     dietary_goal: profile.dietary_goal ?? '',
     ...answersFromProfile(profile),
+    // When the profile was last saved. It is sent back so an outdated save is rejected.
+    updated_at: profile.updated_at ?? null,
   }
 }
 
@@ -29,4 +31,9 @@ export function profileFormToPayload(form) {
     dietary_goal: form.dietary_goal || null,
     ...answersToPayload(form),
   }
+}
+
+// For saving over a profile (PUT). Creating one (POST) uses profileFormToPayload.
+export function profileFormToUpdate(form) {
+  return { ...profileFormToPayload(form), expected_updated_at: form.updated_at }
 }
