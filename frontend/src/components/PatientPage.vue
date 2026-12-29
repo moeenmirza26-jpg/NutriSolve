@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import EmptyState from '@/components/EmptyState.vue'
 import { initialsOf } from '@/lib/initials'
-import { activityLabel, ageFrom, answerView, bmiFrom, goalLabel, longDate } from '@/lib/patientFormat'
+import { activityLabel, ageFrom, allergiesView, bmiFrom, conditionsView, goalLabel, longDate } from '@/lib/patientFormat'
 
 const props = defineProps({
   // { patient_id, full_name, patient_number, has_profile, profile }
@@ -29,8 +29,8 @@ onMounted(() => nextTick(() => title.value?.focus()))
 
 const profile = computed(() => props.row.profile)
 const age = computed(() => ageFrom(profile.value?.date_of_birth))
-const allergies = computed(() => answerView(profile.value?.allergies, props.row.has_profile))
-const conditions = computed(() => answerView(profile.value?.medical_conditions, props.row.has_profile))
+const allergies = computed(() => allergiesView(profile.value))
+const conditions = computed(() => conditionsView(profile.value))
 const bmi = computed(() => bmiFrom(profile.value?.height_cm, profile.value?.weight_kg))
 
 function valueOrNotSet(value, suffix = '') {

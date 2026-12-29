@@ -19,6 +19,7 @@ import NoneOrTextField from './components/NoneOrTextField.vue'
 import { House, Users, Calculator, CalendarDays, BookOpen, UserRound } from '@lucide/vue'
 import { validateAuth, authError, passwordHint, newPasswordError } from './authValidation.js'
 import { readInviteToken, inviteFailureState, resendErrorMessage, INVITE_UNREACHABLE_MESSAGE } from './invite.js'
+import { allergiesError, answersFromProfile, answersToPayload, conditionsError, emptyAnswers } from './lib/patientAnswers.js'
 
 // NutriSolve Sprint 1: authentication UI and role-aware navigation prototype.
 const landing = ref(window.location.pathname === '/')
@@ -75,17 +76,7 @@ async function estimateNutrition() {
 
 
 // PB-036: Patient profile form (prototype; synthetic data only)
-const patientProfile = ref({
-  date_of_birth: '',
-  height_cm: '',
-  weight_kg: '',
-  activity_level: '',
-  dietary_goal: '',
-  allergies: '',
-  allergies_none: false,
-  medical_conditions: '',
-  medical_conditions_none: false,
-})
+const patientProfile = ref(emptyProfileForm())
 const profileLoading = ref(false)
 const profileSaving = ref(false)
 const profileError = ref('')
@@ -163,7 +154,7 @@ function profileFor(patientId) {
 function emptyProfileForm() {
   return {
     date_of_birth: '', height_cm: '', weight_kg: '',
-    activity_level: '', dietary_goal: '', allergies: '', allergies_none: false, medical_conditions: '', medical_conditions_none: false,
+    activity_level: '', dietary_goal: '', ...emptyAnswers(),
   }
 }
 
@@ -219,7 +210,7 @@ function openEditProfile(row) {
       weight_kg: p.weight_kg == null ? '' : String(p.weight_kg),
       activity_level: p.activity_level ?? '',
       dietary_goal: p.dietary_goal ?? '',
-      ...profileAnswers(p.allergies, p.medical_conditions),
+      ...answersFromProfile(p),
     },
   }
   editorError.value = ''
@@ -387,7 +378,7 @@ function mapPatientProfile(value) {
     weight_kg: value.weight_kg == null ? '' : String(value.weight_kg),
     activity_level: value.activity_level ?? '',
     dietary_goal: value.dietary_goal ?? '',
-    ...profileAnswers(value.allergies, value.medical_conditions),
+    ...answersFromProfile(value),
   }
 }
 
@@ -423,7 +414,7 @@ async function loadPatientProfile() {
 }
 
 // KAN-44: required profile fields. Allergies and medical conditions need an answer:
-// either text, or the "No known" box, which saves "None".
+// a ticked item, text, or the "No known" box, which saves "None". Those rules are in lib/patientAnswers.js.
 const PROFILE_REQUIRED_FIELDS = [
   ['date_of_birth', 'date of birth'],
   ['height_cm', 'height'],
@@ -432,43 +423,15 @@ const PROFILE_REQUIRED_FIELDS = [
   ['dietary_goal', 'dietary goal'],
 ]
 
-// A saved "None" loads as the box being ticked, with an empty text box.
-function answerFields(value) {
-  const saved = String(value ?? '')
-  const none = saved.trim().toLowerCase() === 'none'
-  return { text: none ? '' : saved, none }
-}
-
-function profileAnswers(allergies, conditions) {
-  const a = answerFields(allergies)
-  const c = answerFields(conditions)
-  return {
-    allergies: a.text,
-    allergies_none: a.none,
-    medical_conditions: c.text,
-    medical_conditions_none: c.none,
-  }
-}
-
-function answerErrors(p) {
-  const missing = []
-  if (!p.allergies_none && String(p.allergies ?? '').trim() === '') {
-    missing.push('allergies (fill in or tick "No known allergies")')
-  }
-  if (!p.medical_conditions_none && String(p.medical_conditions ?? '').trim() === '') {
-    missing.push('medical conditions (fill in or tick "No known medical conditions")')
-  }
-  return missing
-}
-
 function requiredProfileError(p) {
-  const missing = [
-    ...PROFILE_REQUIRED_FIELDS
-      .filter(([key]) => String(p[key] ?? '').trim() === '')
-      .map(([, label]) => label),
-    ...answerErrors(p),
-  ]
-  return missing.length ? `Complete the required fields: ${missing.join(', ')}.` : ''
+  const missing = PROFILE_REQUIRED_FIELDS
+    .filter(([key]) => String(p[key] ?? '').trim() === '')
+    .map(([, label]) => label)
+  return [
+    missing.length ? `Complete the required fields: ${missing.join(', ')}.` : '',
+    allergiesError(p),
+    conditionsError(p),
+  ].filter(Boolean).join(' ')
 }
 
 function profileFormToPayload(p) {
@@ -478,8 +441,7 @@ function profileFormToPayload(p) {
     weight_kg: p.weight_kg === '' ? null : Number(p.weight_kg),
     activity_level: p.activity_level || null,
     dietary_goal: p.dietary_goal || null,
-    allergies: p.allergies_none ? 'None' : p.allergies.trim(),
-    medical_conditions: p.medical_conditions_none ? 'None' : p.medical_conditions.trim(),
+    ...answersToPayload(p),
   }
 }
 

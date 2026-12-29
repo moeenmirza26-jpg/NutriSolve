@@ -1,4 +1,5 @@
 // Display helpers for patient data. They only format what the API returns; they never invent values.
+import { ALLERGEN_OPTIONS, CONDITION_OPTIONS, isNoneText, itemLabels } from './patientAnswers.js'
 
 export const ACTIVITY_OPTIONS = [
   { value: 'sedentary', label: 'Sedentary', description: 'Mostly sitting, such as a desk job, little or no exercise' },
@@ -51,11 +52,22 @@ export function bmiFrom(heightCm, weightKg) {
   return (Number(weightKg) / (metres * metres)).toFixed(1)
 }
 
-// Allergies and medical conditions. "kind" is 'text' for a real answer, otherwise 'muted'.
-export function answerView(value, hasProfile) {
-  if (!hasProfile) return { kind: 'muted', text: 'Not answered' }
+// Allergies and medical conditions: the ticked items first, then the "Other" text.
+// "kind" is 'text' for a real answer, otherwise 'muted'.
+function answerView(options, items, value) {
+  const labels = itemLabels(options, items)
   const text = String(value ?? '').trim()
-  if (!text) return { kind: 'muted', text: 'Not answered' }
-  if (text.toLowerCase() === 'none') return { kind: 'muted', text: 'None known' }
-  return { kind: 'text', text }
+  if (labels.length === 0 && isNoneText(text)) return { kind: 'muted', text: 'None known' }
+  const parts = text && !isNoneText(text) ? [...labels, text] : labels
+  if (parts.length === 0) return { kind: 'muted', text: 'Not answered' }
+  return { kind: 'text', text: parts.join(', ') }
+}
+
+// Both take a profile from the API, or null when there is none.
+export function allergiesView(profile) {
+  return answerView(ALLERGEN_OPTIONS, profile?.allergens, profile?.allergies)
+}
+
+export function conditionsView(profile) {
+  return answerView(CONDITION_OPTIONS, profile?.conditions, profile?.medical_conditions)
 }
