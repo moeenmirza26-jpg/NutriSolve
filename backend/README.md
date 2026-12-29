@@ -30,6 +30,7 @@ Patient profiles have two kinds of answer. Send both.
 - Free text "None" (any capitals) cannot be sent with a non-empty list. Use one or the other.
 - With no list and no codes, the free text still has to be answered: enter "None" if there are none.
 - On an update, "None" returns 422 if the list is left out and the stored list still has codes. Send `[]` to clear it.
+- `PUT /patients/me` and `PUT /patients/assigned/{patient_id}` must send `expected_updated_at`: the `updated_at` from the `GET` the form was opened with, unchanged, or `null` when no profile was saved yet. If someone saved after the form was opened, the save returns 409 and changes nothing.
 
 ## Food preferences and daily budget (for the form)
 

@@ -36,6 +36,11 @@ def body(**changes):
     return data
 
 
+def edit(**changes):
+    """A valid PUT body: the profile fields and the time the form was opened with."""
+    return {**body(**changes), "expected_updated_at": "2026-12-29T10:00:00Z"}
+
+
 class ListRuleTests(unittest.TestCase):
     """The rules on the payload itself, without a database."""
 
@@ -134,44 +139,57 @@ class ListEndpointTests(unittest.TestCase):
         row = self.stored_row(self.user_id, allergens=["peanuts"], conditions=["high_blood_pressure"])
         patch_connect, cursor = self.db(row)
         with patch_connect:
-            response = self.client.put("/patients/me", json=body(allergens=["peanuts"],
+            response = self.client.put("/patients/me", json=edit(allergens=["peanuts"],
                                                                   conditions=["high_blood_pressure"]))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["allergens"], ["peanuts"])
         self.assertEqual(response.json()["conditions"], ["high_blood_pressure"])
         params = self.last_params(cursor)
-        self.assertEqual(params[-4:], (["peanuts"], ["high_blood_pressure"], ["peanuts"], ["high_blood_pressure"]))
+        self.assertEqual(params[-5:-1], (["peanuts"], ["high_blood_pressure"], ["peanuts"], ["high_blood_pressure"]))
 
     def test_patient_update_without_lists_keeps_stored_lists(self):
         self.as_user("patient")
         patch_connect, cursor = self.db({"allergens": [], "conditions": []}, self.stored_row(self.user_id, allergens=["milk"]))
         with patch_connect:
-            response = self.client.put("/patients/me", json=body(allergies="Other: dust"))
+            response = self.client.put("/patients/me", json=edit(allergies="Other: dust"))
         self.assertEqual(response.status_code, 200)
         params = self.last_params(cursor)
-        self.assertIsNone(params[-4])  # insert list: omitted, so an empty list is stored
-        self.assertIsNone(params[-3])  # insert list (conditions)
-        self.assertIsNone(params[-2])  # update: COALESCE keeps the stored allergens
-        self.assertIsNone(params[-1])  # update: COALESCE keeps the stored conditions
+        self.assertIsNone(params[-5])  # insert list: omitted, so an empty list is stored
+        self.assertIsNone(params[-4])  # insert list (conditions)
+        self.assertIsNone(params[-3])  # update: COALESCE keeps the stored allergens
+        self.assertIsNone(params[-2])  # update: COALESCE keeps the stored conditions
 
     def test_empty_list_is_sent_as_empty_and_clears(self):
         self.as_user("patient")
         patch_connect, cursor = self.db({"allergens": [], "conditions": []}, self.stored_row(self.user_id, allergens=[]))
         with patch_connect:
-            response = self.client.put("/patients/me", json=body(allergens=[]))
+            response = self.client.put("/patients/me", json=edit(allergens=[]))
         self.assertEqual(response.status_code, 200)
         params = self.last_params(cursor)
-        self.assertEqual(params[-4], [])
-        self.assertEqual(params[-2], [])
+        self.assertEqual(params[-5], [])
+        self.assertEqual(params[-3], [])
+
+    def test_patient_save_from_outdated_data_is_409(self):
+        self.as_user("patient")
+        patch_connect, cursor = self.db(None)  # the database updated no row: someone else saved first
+        with patch_connect:
+            response = self.client.put("/patients/me", json=edit(allergens=["milk"], conditions=[],
+                                                                 medical_conditions="None"))
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.last_params(cursor)[-1].isoformat(), "2026-12-29T10:00:00+00:00")
+
+    def test_patient_save_must_say_when_the_form_was_opened(self):
+        self.as_user("patient")
+        self.assertEqual(self.client.put("/patients/me", json=body()).status_code, 422)
 
     def test_unknown_code_over_http_is_422(self):
         self.as_user("patient")
-        response = self.client.put("/patients/me", json=body(allergens=["bogus"]))
+        response = self.client.put("/patients/me", json=edit(allergens=["bogus"]))
         self.assertEqual(response.status_code, 422)
 
     def test_none_with_items_over_http_is_422(self):
         self.as_user("patient")
-        response = self.client.put("/patients/me", json=body(allergies="NONE", allergens=["eggs"]))
+        response = self.client.put("/patients/me", json=edit(allergies="NONE", allergens=["eggs"]))
         self.assertEqual(response.status_code, 422)
 
     # --- dietitian, assigned patient ---------------------------------------
@@ -194,12 +212,12 @@ class ListEndpointTests(unittest.TestCase):
         patch_connect, cursor = self.db({"ok": 1}, {"allergens": [], "conditions": []}, self.stored_row(self.patient_id, allergens=["sesame"]))
         with patch_connect:
             response = self.client.put(f"/patients/assigned/{self.patient_id}",
-                                       json=body(allergens=["sesame"]))
+                                       json=edit(allergens=["sesame"]))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["allergens"], ["sesame"])
         params = self.last_params(cursor)
-        self.assertEqual(params[-3], ["sesame"])
-        self.assertIsNone(params[-2])
+        self.assertEqual(params[-4], ["sesame"])
+        self.assertIsNone(params[-3])
 
     def test_dietitian_create_without_lists_stores_empty_lists(self):
         self.as_user("dietitian")
@@ -215,7 +233,7 @@ class ListEndpointTests(unittest.TestCase):
         self.as_user("dietitian")
         for call in (
             lambda: self.client.get(f"/patients/assigned/{self.patient_id}"),
-            lambda: self.client.put(f"/patients/assigned/{self.patient_id}", json=body(allergens=["milk"])),
+            lambda: self.client.put(f"/patients/assigned/{self.patient_id}", json=edit(allergens=["milk"])),
             lambda: self.client.post(f"/patients/assigned/{self.patient_id}", json=body(allergens=["milk"])),
         ):
             with self.subTest():
@@ -227,11 +245,11 @@ class ListEndpointTests(unittest.TestCase):
         self.as_user("admin")
         self.assertEqual(self.client.get("/patients/assigned").status_code, 403)
         self.assertEqual(self.client.get(f"/patients/assigned/{self.patient_id}").status_code, 403)
-        self.assertEqual(self.client.put("/patients/me", json=body(allergens=["milk"])).status_code, 403)
+        self.assertEqual(self.client.put("/patients/me", json=edit(allergens=["milk"])).status_code, 403)
 
     def test_dietitian_cannot_use_patient_own_profile_route(self):
         self.as_user("dietitian")
-        self.assertEqual(self.client.put("/patients/me", json=body(allergens=["milk"])).status_code, 403)
+        self.assertEqual(self.client.put("/patients/me", json=edit(allergens=["milk"])).status_code, 403)
 
 
 if __name__ == "__main__":
