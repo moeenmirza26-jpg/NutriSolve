@@ -12,6 +12,7 @@ import ActivityLevelSelect from '@/components/ActivityLevelSelect.vue'
 import DateOfBirthPicker from '@/components/DateOfBirthPicker.vue'
 import NoneOrTextField from '@/components/NoneOrTextField.vue'
 import { GOAL_LABELS } from '@/lib/patientFormat'
+import { ALLERGEN_OPTIONS, CONDITION_OPTIONS, allergiesError, conditionsError } from '@/lib/patientAnswers'
 
 const props = defineProps({
   // { mode: 'account' | 'create' | 'edit' | 'self', patientId, patientNumber, fullName, email, form }
@@ -70,12 +71,10 @@ function validate() {
   if (String(form.weight_kg).trim() === '') found['editor-weight'] = 'Enter the weight in kg.'
   if (!form.activity_level) found['editor-activity'] = 'Choose an activity level.'
   if (!form.dietary_goal) found['editor-goal'] = 'Choose a dietary goal.'
-  if (!form.allergies_none && form.allergies.trim() === '') {
-    found['editor-allergies'] = 'Fill in the allergies, or tick "No known allergies".'
-  }
-  if (!form.medical_conditions_none && form.medical_conditions.trim() === '') {
-    found['editor-conditions'] = 'Describe the conditions, or tick "No known medical conditions".'
-  }
+  const allergies = allergiesError(form)
+  if (allergies) found['editor-allergies'] = allergies
+  const conditions = conditionsError(form)
+  if (conditions) found['editor-conditions'] = conditions
   return found
 }
 
@@ -199,10 +198,15 @@ function keepEditing() {
             <NoneOrTextField
               id="editor-allergies"
               label="Allergies"
+              other-label="Other allergies"
               checkbox-label="No known allergies"
-              helper="List them, or tick the box if there are none."
+              helper="Tick all that apply and type any others, or tick the last box if there are none."
+              :options="ALLERGEN_OPTIONS"
+              :items="editor.form.allergens"
               :text-value="editor.form.allergies"
               :none-value="editor.form.allergies_none"
+              :invalid="!!errors['editor-allergies']"
+              @update:items="editor.form.allergens = $event"
               @update:text-value="editor.form.allergies = $event"
               @update:none-value="editor.form.allergies_none = $event"
             />
@@ -213,10 +217,15 @@ function keepEditing() {
             <NoneOrTextField
               id="editor-conditions"
               label="Medical conditions"
+              other-label="Other medical conditions"
               checkbox-label="No known medical conditions"
-              helper="Describe them, or tick the box if there are none."
+              helper="Tick all that apply and type any others, or tick the last box if there are none."
+              :options="CONDITION_OPTIONS"
+              :items="editor.form.conditions"
               :text-value="editor.form.medical_conditions"
               :none-value="editor.form.medical_conditions_none"
+              :invalid="!!errors['editor-conditions']"
+              @update:items="editor.form.conditions = $event"
               @update:text-value="editor.form.medical_conditions = $event"
               @update:none-value="editor.form.medical_conditions_none = $event"
             />
