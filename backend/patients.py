@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 
@@ -451,12 +451,15 @@ def _clean_food_list(items: list[str] | None, label: str) -> list[str]:
 
 
 class FoodPreferencesPayload(BaseModel):
-    """PUT replaces the whole record, so all four fields are required. Null or an empty list is allowed."""
+    """PUT replaces the whole record, so every field is required. Null or an empty list is allowed.
+
+    expected_updated_at is the updated_at the form was opened with, or null when nothing was saved yet."""
     model_config = ConfigDict(extra='forbid')
     diet_type: DietCode | None
     liked_foods: list[str] | None
     disliked_foods: list[str] | None
     daily_budget_pkr: int | None = Field(ge=200, le=10000)
+    expected_updated_at: AwareDatetime | None
 
     @model_validator(mode='after')
     def check_lists(self):
@@ -482,16 +485,23 @@ class FoodPreferencesOut(BaseModel):
 _SELECT_PREFERENCES = """SELECT patient_id, diet_type, liked_foods, disliked_foods, daily_budget_pkr, updated_at
                          FROM patient_food_preferences WHERE patient_id=%s"""
 
-_UPSERT_PREFERENCES = """INSERT INTO patient_food_preferences
+# Both statements return no row when the record is not the one the form was opened with.
+# The check and the write are one statement, so two saves at the same moment cannot both pass.
+_INSERT_PREFERENCES = """INSERT INTO patient_food_preferences
                   (patient_id, diet_type, liked_foods, disliked_foods, daily_budget_pkr, updated_by, updated_at)
-                VALUES (%s, %s, %s::text[], %s::text[], %s, %s, NOW())
-                ON CONFLICT (patient_id) DO UPDATE SET
-                  diet_type=EXCLUDED.diet_type,
-                  liked_foods=EXCLUDED.liked_foods,
-                  disliked_foods=EXCLUDED.disliked_foods,
-                  daily_budget_pkr=EXCLUDED.daily_budget_pkr,
-                  updated_by=EXCLUDED.updated_by,
+                VALUES (%(patient_id)s, %(diet_type)s, %(liked_foods)s::text[], %(disliked_foods)s::text[],
+                        %(daily_budget_pkr)s, %(updated_by)s, NOW())
+                ON CONFLICT (patient_id) DO NOTHING
+                RETURNING patient_id, diet_type, liked_foods, disliked_foods, daily_budget_pkr, updated_at"""
+
+_UPDATE_PREFERENCES = """UPDATE patient_food_preferences SET
+                  diet_type=%(diet_type)s,
+                  liked_foods=%(liked_foods)s::text[],
+                  disliked_foods=%(disliked_foods)s::text[],
+                  daily_budget_pkr=%(daily_budget_pkr)s,
+                  updated_by=%(updated_by)s,
                   updated_at=NOW()
+                WHERE patient_id=%(patient_id)s AND updated_at=%(expected_updated_at)s
                 RETURNING patient_id, diet_type, liked_foods, disliked_foods, daily_budget_pkr, updated_at"""
 
 
@@ -507,9 +517,12 @@ def _read_preferences(patient_id: UUID) -> dict:
 def _write_preferences(patient_id: UUID, payload: FoodPreferencesPayload, saved_by: UUID) -> dict:
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(_UPSERT_PREFERENCES, (patient_id, payload.diet_type, payload.liked_foods,
-                                              payload.disliked_foods, payload.daily_budget_pkr, saved_by))
-            return cur.fetchone()
+            sql = _INSERT_PREFERENCES if payload.expected_updated_at is None else _UPDATE_PREFERENCES
+            cur.execute(sql, {**payload.model_dump(), 'patient_id': patient_id, 'updated_by': saved_by})
+            row = cur.fetchone()
+    if row is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, 'These food preferences have changed since you opened them')
+    return row
 
 
 @router.get('/me/preferences', response_model=FoodPreferencesOut)

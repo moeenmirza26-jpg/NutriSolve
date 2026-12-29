@@ -17,9 +17,12 @@ const props = defineProps({
   error: { type: String, default: '' },
   // Server messages for single fields: { field: message }.
   fieldErrors: { type: Object, default: () => ({}) },
+  // Someone else saved these preferences after the form was opened. Saving is off until they are reloaded.
+  conflict: { type: Boolean, default: false },
+  reloading: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['save', 'close'])
+const emit = defineEmits(['save', 'close', 'reload'])
 
 // The input of each field, in the order they appear. The first error in this order gets focus.
 const FIELD_IDS = {
@@ -30,11 +33,22 @@ const FIELD_IDS = {
 }
 
 // The form as it was when it opened. Used to detect unsaved changes.
-const snapshot = JSON.stringify(props.editor.form)
-const dirty = computed(() => JSON.stringify(props.editor.form) !== snapshot)
+const snapshot = ref(JSON.stringify(props.editor.form))
+const dirty = computed(() => JSON.stringify(props.editor.form) !== snapshot.value)
 
 const errors = ref({})
 const submitted = ref(false)
+
+// A new editor means the latest saved answers were loaded into the open form, so it starts again from them.
+watch(
+  () => props.editor,
+  (editor) => {
+    snapshot.value = JSON.stringify(editor.form)
+    submitted.value = false
+    errors.value = {}
+    nextTick(() => document.getElementById(FIELD_IDS.diet_type)?.focus())
+  }
+)
 
 async function focusFirstError() {
   const first = Object.keys(FIELD_IDS).find((field) => errors.value[field])
@@ -75,7 +89,7 @@ function add(list) {
 }
 
 function submit() {
-  if (props.saving) return
+  if (props.saving || props.conflict) return
   submitted.value = true
   errors.value = preferencesErrors(props.editor.form)
   if (Object.keys(errors.value).length) {
@@ -177,12 +191,23 @@ function requestClose() {
             <p v-if="errors.daily_budget_pkr" id="preferences-budget-error" class="text-sm text-destructive">{{ errors.daily_budget_pkr }}</p>
           </div>
 
+          <div v-if="conflict" class="rounded-lg bg-warning-soft p-4" role="alert">
+            <p class="font-medium text-foreground">Your changes were not saved</p>
+            <p class="mt-1 text-sm text-muted-foreground">
+              These food preferences have changed since you opened this form.
+              Load the latest answers, then make your changes again. This replaces what you entered here.
+            </p>
+            <Button type="button" class="mt-3" :disabled="reloading" @click="emit('reload')">
+              {{ reloading ? 'Loading...' : 'Load latest answers' }}
+            </Button>
+          </div>
+
           <p v-if="error" class="rounded-lg bg-destructive-soft px-3 py-2 text-sm text-destructive" role="alert">{{ error }}</p>
         </div>
 
         <SheetFooter class="flex-row justify-end gap-2 border-t border-border p-4">
           <Button type="button" variant="outline" :disabled="saving" @click="requestClose">Cancel</Button>
-          <Button type="submit" :disabled="saving">{{ saving ? 'Saving...' : 'Save preferences' }}</Button>
+          <Button type="submit" :disabled="saving || conflict">{{ saving ? 'Saving...' : 'Save preferences' }}</Button>
         </SheetFooter>
       </form>
     </SheetContent>

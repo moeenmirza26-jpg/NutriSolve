@@ -19,10 +19,10 @@ const isTextList = (value) => Array.isArray(value) && value.every((item) => type
 // The saved record from a successful API reply, or null when the reply is not a preferences record.
 export function readPreferences(data) {
   if (!data || typeof data !== 'object') return null
-  const { diet_type, liked_foods, disliked_foods, daily_budget_pkr } = data
+  const { diet_type, liked_foods, disliked_foods, daily_budget_pkr, updated_at } = data
   const valid = isNullOr('string', diet_type) && isNullOr('number', daily_budget_pkr)
-    && isTextList(liked_foods) && isTextList(disliked_foods)
-  return valid ? { diet_type, liked_foods, disliked_foods, daily_budget_pkr } : null
+    && isTextList(liked_foods) && isTextList(disliked_foods) && isNullOr('string', updated_at)
+  return valid ? { diet_type, liked_foods, disliked_foods, daily_budget_pkr, updated_at } : null
 }
 
 // The form fields for a saved record. The drafts hold text that is typed but not added to a list yet.
@@ -87,8 +87,10 @@ export function preferencesErrors(form) {
   return Object.fromEntries(Object.entries(found).filter(([, message]) => message))
 }
 
-// The API fields for the form. All four are always sent. Check preferencesErrors first.
-export function preferencesToPayload(form) {
+// The API fields for the form. All are always sent. Check preferencesErrors first.
+// updatedAt is the updated_at of the record the form was opened with. Send its text as it came:
+// a JavaScript Date drops the microseconds, and the server would then refuse every save.
+export function preferencesToPayload(form, updatedAt) {
   const { liked, disliked } = listsWithDrafts(form)
   const budget = form.daily_budget_pkr.trim()
   return {
@@ -96,6 +98,7 @@ export function preferencesToPayload(form) {
     liked_foods: [...liked.items],
     disliked_foods: [...disliked.items],
     daily_budget_pkr: budget === '' ? null : Number(budget),
+    expected_updated_at: updatedAt,
   }
 }
 
