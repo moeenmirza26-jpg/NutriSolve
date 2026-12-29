@@ -53,6 +53,8 @@ class ProfilePayload(BaseModel):
     # KAN-89: coded lists. Omitted on update keeps the stored list; omitted on create stores an empty list.
     allergens: list[AllergenCode] | None = None
     conditions: list[ConditionCode] | None = None
+    # The sex used by the energy equation. Omitted or null on update keeps the stored value.
+    equation_sex: Literal['male', 'female'] | None = None
 
     @field_validator('date_of_birth')
     @classmethod
@@ -108,6 +110,7 @@ class ProfileOut(BaseModel):
     medical_conditions: str = ''
     allergens: list[str] = []
     conditions: list[str] = []
+    equation_sex: str | None = None
     updated_at: datetime | None = None
 
 
@@ -121,16 +124,16 @@ _FIELDS = ('date_of_birth', 'height_cm', 'weight_kg', 'activity_level',
 
 _SELECT_PROFILE = """SELECT user_id, date_of_birth, height_cm, weight_kg,
                             activity_level, dietary_goal, allergies, medical_conditions,
-                            allergens, conditions, updated_at
+                            allergens, conditions, equation_sex, updated_at
                      FROM patient_profiles WHERE user_id=%s"""
 
 _RETURNING = """RETURNING user_id, date_of_birth, height_cm, weight_kg,
                           activity_level, dietary_goal, allergies, medical_conditions,
-                          allergens, conditions, updated_at"""
+                          allergens, conditions, equation_sex, updated_at"""
 
 _SELECT_ASSIGNED = """SELECT p.user_id, u.full_name, u.patient_number, p.date_of_birth, p.height_cm, p.weight_kg,
                               p.activity_level, p.dietary_goal, p.allergies, p.medical_conditions,
-                              p.allergens, p.conditions, p.updated_at
+                              p.allergens, p.conditions, p.equation_sex, p.updated_at
                        FROM patient_profiles p
                        JOIN auth_users u ON u.id=p.user_id"""
 
@@ -182,8 +185,8 @@ def upsert_my_profile(payload: ProfileUpdatePayload, user: dict = Depends(requir
     # The last WHERE allows the update only if nobody has saved since the form was opened.
     sql = """INSERT INTO patient_profiles
                 (user_id, date_of_birth, height_cm, weight_kg, activity_level,
-                 dietary_goal, allergies, medical_conditions, allergens, conditions)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,COALESCE(%s::text[], '{}'),COALESCE(%s::text[], '{}'))
+                 dietary_goal, allergies, medical_conditions, equation_sex, allergens, conditions)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,COALESCE(%s::text[], '{}'),COALESCE(%s::text[], '{}'))
                 ON CONFLICT (user_id) DO UPDATE SET
                  date_of_birth=EXCLUDED.date_of_birth,
                  height_cm=EXCLUDED.height_cm,
@@ -192,6 +195,7 @@ def upsert_my_profile(payload: ProfileUpdatePayload, user: dict = Depends(requir
                  dietary_goal=EXCLUDED.dietary_goal,
                  allergies=EXCLUDED.allergies,
                  medical_conditions=EXCLUDED.medical_conditions,
+                 equation_sex=COALESCE(EXCLUDED.equation_sex, patient_profiles.equation_sex),
                  allergens=COALESCE(%s::text[], patient_profiles.allergens),
                  conditions=COALESCE(%s::text[], patient_profiles.conditions),
                  updated_at=NOW()
@@ -200,7 +204,7 @@ def upsert_my_profile(payload: ProfileUpdatePayload, user: dict = Depends(requir
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             _reject_none_over_stored_list(cur, user['id'], values)
-            cur.execute(sql, (user['id'], *_params(values),
+            cur.execute(sql, (user['id'], *_params(values), values['equation_sex'],
                               values['allergens'], values['conditions'],
                               values['allergens'], values['conditions'],
                               values['expected_updated_at']))
@@ -250,15 +254,16 @@ def create_assigned_patient_profile(patient_id: UUID, payload: ProfilePayload,
     values = payload.model_dump()
     sql = """INSERT INTO patient_profiles
                 (user_id, date_of_birth, height_cm, weight_kg, activity_level,
-                 dietary_goal, allergies, medical_conditions, allergens, conditions)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,COALESCE(%s::text[], '{}'),COALESCE(%s::text[], '{}'))
+                 dietary_goal, allergies, medical_conditions, equation_sex, allergens, conditions)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,COALESCE(%s::text[], '{}'),COALESCE(%s::text[], '{}'))
                 ON CONFLICT (user_id) DO NOTHING
              """ + _RETURNING
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             if not _is_assigned_patient(cur, user['id'], patient_id):
                 raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient profile not found')
-            cur.execute(sql, (patient_id, *_params(values), values['allergens'], values['conditions']))
+            cur.execute(sql, (patient_id, *_params(values), values['equation_sex'],
+                              values['allergens'], values['conditions']))
             row = cur.fetchone()
     if row is None:
         raise HTTPException(status.HTTP_409_CONFLICT, 'Patient profile already exists; use PUT to update it')
@@ -271,6 +276,7 @@ def update_assigned_patient_profile(patient_id: UUID, payload: ProfileUpdatePayl
     values = payload.model_dump()
     assignments = ', '.join(f'{field}=%s' for field in _FIELDS)
     sql = (f"""UPDATE patient_profiles SET {assignments},
+                              equation_sex=COALESCE(%s, equation_sex),
                               allergens=COALESCE(%s::text[], allergens),
                               conditions=COALESCE(%s::text[], conditions),
                               updated_at=NOW()
@@ -281,7 +287,7 @@ def update_assigned_patient_profile(patient_id: UUID, payload: ProfileUpdatePayl
             if not _is_assigned_patient(cur, user['id'], patient_id):
                 raise HTTPException(status.HTTP_404_NOT_FOUND, 'Patient profile not found')
             _reject_none_over_stored_list(cur, patient_id, values)
-            cur.execute(sql, (*_params(values), values['allergens'], values['conditions'],
+            cur.execute(sql, (*_params(values), values['equation_sex'], values['allergens'], values['conditions'],
                               patient_id, values['expected_updated_at']))
             row = cur.fetchone()
             if row is None:
@@ -380,9 +386,9 @@ def create_patient_account(payload: CreatePatientAccountPayload,
             patient_number = cur.fetchone()['patient_number']
             cur.execute("""INSERT INTO patient_profiles
                 (user_id, date_of_birth, height_cm, weight_kg, activity_level,
-                 dietary_goal, allergies, medical_conditions, allergens, conditions)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,COALESCE(%s::text[], '{}'),COALESCE(%s::text[], '{}'))""",
-                (patient_id, *_params(values), values['allergens'], values['conditions']))
+                 dietary_goal, allergies, medical_conditions, equation_sex, allergens, conditions)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,COALESCE(%s::text[], '{}'),COALESCE(%s::text[], '{}'))""",
+                (patient_id, *_params(values), values['equation_sex'], values['allergens'], values['conditions']))
             cur.execute("""INSERT INTO dietitian_patient_assignments (dietitian_id, patient_id)
                            VALUES (%s,%s)""", (user['id'], patient_id))
             cur.execute("""INSERT INTO patient_invites (patient_id, token_hash, expires_at, sent)

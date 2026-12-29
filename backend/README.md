@@ -31,6 +31,7 @@ Patient profiles have two kinds of answer. Send both.
 - With no list and no codes, the free text still has to be answered: enter "None" if there are none.
 - On an update, "None" returns 422 if the list is left out and the stored list still has codes. Send `[]` to clear it.
 - `PUT /patients/me` and `PUT /patients/assigned/{patient_id}` must send `expected_updated_at`: the `updated_at` from the `GET` the form was opened with, unchanged, or `null` when no profile was saved yet. If someone saved after the form was opened, the save returns 409 and changes nothing.
+- `equation_sex` is optional: `male`, `female` or `null`. It is the sex used by the energy equation. Leaving it out, or sending `null`, keeps the stored value. Existing databases need `init_patient_sex_db.py` run once.
 
 ## Food preferences and daily budget (for the form)
 
