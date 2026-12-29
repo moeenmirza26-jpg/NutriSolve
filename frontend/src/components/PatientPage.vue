@@ -127,6 +127,8 @@ function sendToNewEmail() {
 
     <slot name="preferences" />
 
+    <slot name="nutrition" />
+
     <!-- Invite card -->
     <section v-if="inviteText" class="mt-4 rounded-xl border border-border bg-white p-5" aria-labelledby="invite-card-title">
       <h3 id="invite-card-title" class="text-[15px] font-semibold text-foreground">Sign-in invite</h3>

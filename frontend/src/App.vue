@@ -17,6 +17,7 @@ import PreferencesForm from './components/PreferencesForm.vue'
 import RecipesPage from './components/RecipesPage.vue'
 import RecipePage from './components/RecipePage.vue'
 import RecipeForm from './components/RecipeForm.vue'
+import NutritionCard from './components/NutritionCard.vue'
 import InviteSentSheet from './components/InviteSentSheet.vue'
 import InvitePage from './components/InvitePage.vue'
 import ActivityLevelSelect from './components/ActivityLevelSelect.vue'
@@ -26,6 +27,7 @@ import { validateAuth, authError, passwordHint, newPasswordError } from './authV
 import { readInviteToken, inviteFailureState, resendErrorMessage, INVITE_UNREACHABLE_MESSAGE } from './invite.js'
 import { allergiesError, conditionsError } from './lib/patientAnswers.js'
 import { emptyProfileForm, formFromProfile, profileFormToPayload } from './lib/patientProfile.js'
+import { estimateInputs, estimateRequestError, readEstimate } from './lib/nutrition.js'
 import {
   formFromPreferences, preferencesErrors, preferencesRequestError, preferencesServerErrors,
   preferencesToPayload, readPreferences,
@@ -54,37 +56,93 @@ const nutritionForm = ref({ age: 30, weight_kg: 70, height_cm: 175, equation_sex
 const nutritionResult = ref(null)
 const nutritionError = ref('')
 const nutritionBusy = ref(false)
+// Goes up with every request and every clear. A reply with an older number is ignored.
+let nutritionRequest = 0
+function clearNutritionResult() {
+  nutritionRequest += 1
+  nutritionResult.value = null
+  nutritionError.value = ''
+  nutritionBusy.value = false
+}
 // An estimate never sits next to different inputs: changing any input clears the result and the old error.
-watch(nutritionForm, () => {
-  nutritionResult.value = null
-  nutritionError.value = ''
-}, { deep: true })
-async function estimateNutrition() {
-  if (user.value?.role !== 'dietitian' || !accessToken.value) return
-  nutritionBusy.value = true
-  nutritionError.value = ''
-  nutritionResult.value = null
+watch(nutritionForm, clearNutritionResult, { deep: true })
+
+// The backend does the calculation. Returns its estimate, or throws an Error with a message for the user.
+async function requestEstimate(inputs) {
+  let response
   try {
-    const response = await fetch('/api/nutrition/estimate', {
+    response = await fetch('/api/nutrition/estimate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken.value}` },
-      body: JSON.stringify({ ...nutritionForm.value,
-        age: Number(nutritionForm.value.age),
-        weight_kg: Number(nutritionForm.value.weight_kg),
-        height_cm: Number(nutritionForm.value.height_cm),
-      }),
+      body: JSON.stringify(inputs),
     })
-    const data = await readJsonResponse(response)
-    if (!response.ok) {
-      if (response.status === 422) throw new Error('Enter valid adult test values: age 19–78, height 100–230 cm, weight 20–300 kg.')
-      if (response.status === 403) throw new Error('Dietitian role required.')
-      throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not calculate nutrition estimate.')
-    }
-    nutritionResult.value = data
+  } catch {
+    throw new Error('We could not reach NutriSolve. Check your connection and try again.')
+  }
+  const data = await readJsonResponse(response)
+  if (!response.ok) throw new Error(estimateRequestError(response.status, data?.detail))
+  const estimate = readEstimate(data)
+  if (!estimate) throw new Error('Unexpected nutrition estimate response.')
+  return estimate
+}
+
+async function estimateNutrition() {
+  if (user.value?.role !== 'dietitian' || !accessToken.value || nutritionBusy.value) return
+  clearNutritionResult()
+  const request = nutritionRequest
+  nutritionBusy.value = true
+  try {
+    const estimate = await requestEstimate({
+      ...nutritionForm.value,
+      age: Number(nutritionForm.value.age),
+      weight_kg: Number(nutritionForm.value.weight_kg),
+      height_cm: Number(nutritionForm.value.height_cm),
+    })
+    if (request === nutritionRequest) nutritionResult.value = estimate
   } catch (err) {
-    nutritionError.value = err instanceof Error ? err.message : 'Calculation failed.'
+    if (request === nutritionRequest) nutritionError.value = err instanceof Error ? err.message : 'Calculation failed.'
   } finally {
-    nutritionBusy.value = false
+    if (request === nutritionRequest) nutritionBusy.value = false
+  }
+}
+
+// KAN-103: the estimate on the open patient's page, from the saved profile. Nothing is saved.
+const patientSex = ref('')
+// { inputs, result }, or null.
+const patientEstimate = ref(null)
+const patientEstimateBusy = ref(false)
+const patientEstimateError = ref('')
+// As for the Calculator, so one patient's estimate can never show on another patient's page.
+let patientEstimateRequest = 0
+
+// Choosing the other sex clears the old estimate. '' clears everything.
+function setPatientSex(sex) {
+  patientEstimateRequest += 1
+  patientSex.value = sex
+  patientEstimate.value = null
+  patientEstimateBusy.value = false
+  patientEstimateError.value = ''
+}
+
+async function estimateForPatient() {
+  const profile = openPatientRow.value?.profile
+  if (user.value?.role !== 'dietitian' || !accessToken.value || !profile || !patientSex.value || patientEstimateBusy.value) return
+  const check = estimateInputs(profile)
+  if (check.status !== 'ready') return
+  const inputs = { ...check.inputs, equation_sex: patientSex.value }
+  const request = ++patientEstimateRequest
+  patientEstimate.value = null
+  patientEstimateError.value = ''
+  patientEstimateBusy.value = true
+  try {
+    const result = await requestEstimate(inputs)
+    if (request === patientEstimateRequest) patientEstimate.value = { inputs, result }
+  } catch (err) {
+    if (request === patientEstimateRequest) {
+      patientEstimateError.value = err instanceof Error ? err.message : 'Could not get the nutrition estimate. Try again.'
+    }
+  } finally {
+    if (request === patientEstimateRequest) patientEstimateBusy.value = false
   }
 }
 
@@ -178,6 +236,7 @@ function resetDietitianData() {
   patientSearch.value = ''
   patientFilter.value = 'all'
   clearPreferences()
+  setPatientSex('')
   closeEditor()
 }
 
@@ -227,6 +286,7 @@ const openPatientRow = computed(() => patientRows.value.find((row) => row.patien
 function openPatient(patientId) {
   closeEditor()
   clearPreferences()
+  setPatientSex('')
   inviteNotice.value = ''
   inviteError.value = ''
   openPatientId.value = patientId
@@ -235,6 +295,7 @@ function openPatient(patientId) {
 
 function closePatient() {
   clearPreferences()
+  setPatientSex('')
   openPatientId.value = null
   editorNotice.value = ''
   inviteNotice.value = ''
@@ -330,6 +391,8 @@ async function saveAssignedProfile() {
       throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save patient profile.')
     }
     editor.value = null
+    // The old estimate was for the old profile.
+    setPatientSex('')
     openPatientId.value = current.patientId
     await loadAssignedPatients()
     editorNotice.value = mode === 'create' ? 'Patient profile created.' : 'Patient profile updated.'
@@ -805,6 +868,7 @@ async function saveRecipe() {
 function selectSection(sectionId) {
   activeSection.value = sectionId
   clearPreferences()
+  setPatientSex('')
   clearRecipes()
   if (sectionId === 'recipes') loadRecipes()
   if (sectionId === 'patients') openPatientId.value = null
@@ -1117,7 +1181,7 @@ async function submitForm() {
     clearPatientProfile()
     resetDietitianData()
     clearRecipes()
-    nutritionResult.value = null
+    clearNutritionResult()
     if (user.value.role === 'dietitian') loadRoster()
     if (user.value.role === 'patient') loadPatientProfile()
     message.value = 'Login successful.'
@@ -1141,7 +1205,7 @@ function logout() {
   clearPatientProfile()
   resetDietitianData()
   clearRecipes()
-  nutritionResult.value = null
+  clearNutritionResult()
   error.value = ''
   message.value = ''
 }
@@ -1242,6 +1306,22 @@ function logout() {
                       :notice="preferencesNotice"
                       @edit="openPreferencesEditor"
                       @retry="loadPreferences"
+                    />
+                  </template>
+                  <template #nutrition>
+                    <NutritionCard
+                      :has-profile="openPatientRow.has_profile"
+                      :profile="openPatientRow.profile"
+                      :profile-loading="assignedLoading"
+                      :profile-error="assignedError"
+                      :sex="patientSex"
+                      :estimate="patientEstimate"
+                      :busy="patientEstimateBusy"
+                      :error="patientEstimateError"
+                      @update:sex="setPatientSex"
+                      @submit="estimateForPatient"
+                      @edit="openEditProfile(openPatientRow)"
+                      @retry="loadAssignedPatients"
                     />
                   </template>
                 </PatientPage>
