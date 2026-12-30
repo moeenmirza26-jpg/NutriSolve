@@ -5,7 +5,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { UserRound } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import EmptyState from '@/components/EmptyState.vue'
-import { activityLabel, ageFrom, answerView, goalLabel } from '@/lib/patientFormat'
+import { activityLabel, ageFrom, allergiesView, conditionsView, goalLabel } from '@/lib/patientFormat'
 
 const props = defineProps({
   // The saved profile from the API, or null when there is none.
@@ -23,8 +23,8 @@ const title = ref(null)
 onMounted(() => nextTick(() => title.value?.focus()))
 
 const age = computed(() => ageFrom(props.profile?.date_of_birth))
-const allergies = computed(() => answerView(props.profile?.allergies, true))
-const conditions = computed(() => answerView(props.profile?.medical_conditions, true))
+const allergies = computed(() => allergiesView(props.profile))
+const conditions = computed(() => conditionsView(props.profile))
 
 function measured(value, unit) {
   return value == null ? 'Not set' : `${value} ${unit}`
@@ -118,5 +118,8 @@ function measured(value, unit) {
         </dl>
       </article>
     </div>
+
+    <!-- Food preferences load on their own, so they show whatever the state of the profile. -->
+    <slot name="preferences" />
   </section>
 </template>

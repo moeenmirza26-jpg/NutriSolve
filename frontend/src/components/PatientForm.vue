@@ -11,7 +11,8 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import ActivityLevelSelect from '@/components/ActivityLevelSelect.vue'
 import DateOfBirthPicker from '@/components/DateOfBirthPicker.vue'
 import NoneOrTextField from '@/components/NoneOrTextField.vue'
-import { GOAL_LABELS } from '@/lib/patientFormat'
+import WeightGoalField from '@/components/WeightGoalField.vue'
+import { ALLERGEN_OPTIONS, CONDITION_OPTIONS, allergiesError, conditionsError } from '@/lib/patientAnswers'
 
 const props = defineProps({
   // { mode: 'account' | 'create' | 'edit' | 'self', patientId, patientNumber, fullName, email, form }
@@ -19,9 +20,12 @@ const props = defineProps({
   saving: { type: Boolean, default: false },
   // A server message, shown above the buttons.
   error: { type: String, default: '' },
+  // True when the save was rejected because the profile changed after the form was opened.
+  conflict: { type: Boolean, default: false },
+  reloading: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['save', 'close'])
+const emit = defineEmits(['save', 'close', 'reload'])
 
 // Field ids in the order they appear on the form. The first error in this order gets focus.
 const FIELD_ORDER = [
@@ -69,13 +73,11 @@ function validate() {
   if (String(form.height_cm).trim() === '') found['editor-height'] = 'Enter the height in cm.'
   if (String(form.weight_kg).trim() === '') found['editor-weight'] = 'Enter the weight in kg.'
   if (!form.activity_level) found['editor-activity'] = 'Choose an activity level.'
-  if (!form.dietary_goal) found['editor-goal'] = 'Choose a dietary goal.'
-  if (!form.allergies_none && form.allergies.trim() === '') {
-    found['editor-allergies'] = 'Fill in the allergies, or tick "No known allergies".'
-  }
-  if (!form.medical_conditions_none && form.medical_conditions.trim() === '') {
-    found['editor-conditions'] = 'Describe the conditions, or tick "No known medical conditions".'
-  }
+  if (!form.dietary_goal) found['editor-goal'] = 'Choose a weight goal.'
+  const allergies = allergiesError(form)
+  if (allergies) found['editor-allergies'] = allergies
+  const conditions = conditionsError(form)
+  if (conditions) found['editor-conditions'] = conditions
   return found
 }
 
@@ -88,6 +90,7 @@ watch(
 )
 
 async function submit() {
+  if (props.saving || props.conflict) return
   submitted.value = true
   errors.value = validate()
   const first = FIELD_ORDER.find((id) => errors.value[id])
@@ -181,28 +184,21 @@ function keepEditing() {
             <p v-if="errors['editor-activity']" class="text-sm text-destructive">{{ errors['editor-activity'] }}</p>
           </div>
 
-          <div class="space-y-1.5">
-            <Label for="editor-goal">Dietary goal</Label>
-            <select
-              id="editor-goal"
-              v-model="editor.form.dietary_goal"
-              class="h-10 w-full rounded-lg border border-input bg-white px-3 text-[15px] text-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-ring"
-              :aria-invalid="!!errors['editor-goal']"
-            >
-              <option value="">Select a goal</option>
-              <option v-for="(label, value) in GOAL_LABELS" :key="value" :value="value">{{ label }}</option>
-            </select>
-            <p v-if="errors['editor-goal']" class="text-sm text-destructive">{{ errors['editor-goal'] }}</p>
-          </div>
+          <WeightGoalField id="editor-goal" v-model="editor.form.dietary_goal" :error="errors['editor-goal']" />
 
           <div class="space-y-1.5">
             <NoneOrTextField
               id="editor-allergies"
               label="Allergies"
+              other-label="Other allergies"
               checkbox-label="No known allergies"
-              helper="List them, or tick the box if there are none."
+              helper="Tick all that apply and type any others, or tick the last box if there are none."
+              :options="ALLERGEN_OPTIONS"
+              :items="editor.form.allergens"
               :text-value="editor.form.allergies"
               :none-value="editor.form.allergies_none"
+              :invalid="!!errors['editor-allergies']"
+              @update:items="editor.form.allergens = $event"
               @update:text-value="editor.form.allergies = $event"
               @update:none-value="editor.form.allergies_none = $event"
             />
@@ -213,10 +209,15 @@ function keepEditing() {
             <NoneOrTextField
               id="editor-conditions"
               label="Medical conditions"
+              other-label="Other medical conditions"
               checkbox-label="No known medical conditions"
-              helper="Describe them, or tick the box if there are none."
+              helper="Tick all that apply and type any others, or tick the last box if there are none."
+              :options="CONDITION_OPTIONS"
+              :items="editor.form.conditions"
               :text-value="editor.form.medical_conditions"
               :none-value="editor.form.medical_conditions_none"
+              :invalid="!!errors['editor-conditions']"
+              @update:items="editor.form.conditions = $event"
               @update:text-value="editor.form.medical_conditions = $event"
               @update:none-value="editor.form.medical_conditions_none = $event"
             />
@@ -226,9 +227,21 @@ function keepEditing() {
           <p v-if="error" class="rounded-lg bg-destructive-soft px-3 py-2 text-sm text-destructive" role="alert">{{ error }}</p>
         </div>
 
+        <!-- Outside the scrolling fields, so it is always in view after a rejected save -->
+        <div v-if="conflict" class="border-t border-border bg-warning-soft p-4" role="alert">
+          <p class="font-medium text-foreground">Your changes were not saved</p>
+          <p class="mt-1 text-sm text-muted-foreground">
+            This profile has changed since you opened this form.
+            Load the latest answers, then make your changes again. This replaces what you entered here.
+          </p>
+          <Button type="button" class="mt-3" :disabled="reloading" @click="emit('reload')">
+            {{ reloading ? 'Loading...' : 'Load latest answers' }}
+          </Button>
+        </div>
+
         <SheetFooter class="flex-row justify-end gap-2 border-t border-border p-4">
           <Button type="button" variant="outline" :disabled="saving" @click="requestClose">Cancel</Button>
-          <Button type="submit" :disabled="saving">{{ submitLabel }}</Button>
+          <Button type="submit" :disabled="saving || conflict">{{ submitLabel }}</Button>
         </SheetFooter>
       </form>
     </SheetContent>

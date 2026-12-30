@@ -12,6 +12,12 @@ import PatientPage from './components/PatientPage.vue'
 import PatientForm from './components/PatientForm.vue'
 import CalculatorPage from './components/CalculatorPage.vue'
 import MyProfilePage from './components/MyProfilePage.vue'
+import PreferencesCard from './components/PreferencesCard.vue'
+import PreferencesForm from './components/PreferencesForm.vue'
+import RecipesPage from './components/RecipesPage.vue'
+import RecipePage from './components/RecipePage.vue'
+import RecipeForm from './components/RecipeForm.vue'
+import NutritionCard from './components/NutritionCard.vue'
 import InviteSentSheet from './components/InviteSentSheet.vue'
 import InvitePage from './components/InvitePage.vue'
 import ActivityLevelSelect from './components/ActivityLevelSelect.vue'
@@ -19,6 +25,17 @@ import NoneOrTextField from './components/NoneOrTextField.vue'
 import { House, Users, Calculator, CalendarDays, BookOpen, UserRound } from '@lucide/vue'
 import { validateAuth, authError, passwordHint, newPasswordError } from './authValidation.js'
 import { readInviteToken, inviteFailureState, resendErrorMessage, INVITE_UNREACHABLE_MESSAGE } from './invite.js'
+import { allergiesError, conditionsError } from './lib/patientAnswers.js'
+import { emptyProfileForm, formFromProfile, profileFormToPayload, profileFormToUpdate } from './lib/patientProfile.js'
+import { estimateInputs, estimateRequestError, readEstimate } from './lib/nutrition.js'
+import {
+  formFromPreferences, preferencesErrors, preferencesRequestError, preferencesServerErrors,
+  preferencesToPayload, readPreferences,
+} from './lib/foodPreferences.js'
+import {
+  canManageRecipes, canViewRecipes, emptyRecipeForm, formFromRecipe, pageQuery, readRecipe, readRecipeList,
+  recipeErrors, recipeRequestError, recipeServerErrors, recipeToPayload, splitPage,
+} from './lib/recipes.js'
 
 // NutriSolve Sprint 1: authentication UI and role-aware navigation prototype.
 const landing = ref(window.location.pathname === '/')
@@ -39,53 +56,99 @@ const nutritionForm = ref({ age: 30, weight_kg: 70, height_cm: 175, equation_sex
 const nutritionResult = ref(null)
 const nutritionError = ref('')
 const nutritionBusy = ref(false)
+// Goes up with every request and every clear. A reply with an older number is ignored.
+let nutritionRequest = 0
+function clearNutritionResult() {
+  nutritionRequest += 1
+  nutritionResult.value = null
+  nutritionError.value = ''
+  nutritionBusy.value = false
+}
 // An estimate never sits next to different inputs: changing any input clears the result and the old error.
-watch(nutritionForm, () => {
-  nutritionResult.value = null
-  nutritionError.value = ''
-}, { deep: true })
-async function estimateNutrition() {
-  if (user.value?.role !== 'dietitian' || !accessToken.value) return
-  nutritionBusy.value = true
-  nutritionError.value = ''
-  nutritionResult.value = null
+watch(nutritionForm, clearNutritionResult, { deep: true })
+
+// The backend does the calculation. Returns its estimate, or throws an Error with a message for the user.
+async function requestEstimate(inputs) {
+  let response
   try {
-    const response = await fetch('/api/nutrition/estimate', {
+    response = await fetch('/api/nutrition/estimate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken.value}` },
-      body: JSON.stringify({ ...nutritionForm.value,
-        age: Number(nutritionForm.value.age),
-        weight_kg: Number(nutritionForm.value.weight_kg),
-        height_cm: Number(nutritionForm.value.height_cm),
-      }),
+      body: JSON.stringify(inputs),
     })
-    const data = await readJsonResponse(response)
-    if (!response.ok) {
-      if (response.status === 422) throw new Error('Enter valid adult test values: age 19–78, height 100–230 cm, weight 20–300 kg.')
-      if (response.status === 403) throw new Error('Dietitian role required.')
-      throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not calculate nutrition estimate.')
-    }
-    nutritionResult.value = data
+  } catch {
+    throw new Error('We could not reach NutriSolve. Check your connection and try again.')
+  }
+  const data = await readJsonResponse(response)
+  if (!response.ok) throw new Error(estimateRequestError(response.status, data?.detail))
+  const estimate = readEstimate(data)
+  if (!estimate) throw new Error('Unexpected nutrition estimate response.')
+  return estimate
+}
+
+async function estimateNutrition() {
+  if (user.value?.role !== 'dietitian' || !accessToken.value || nutritionBusy.value) return
+  clearNutritionResult()
+  const request = nutritionRequest
+  nutritionBusy.value = true
+  try {
+    const estimate = await requestEstimate({
+      ...nutritionForm.value,
+      age: Number(nutritionForm.value.age),
+      weight_kg: Number(nutritionForm.value.weight_kg),
+      height_cm: Number(nutritionForm.value.height_cm),
+    })
+    if (request === nutritionRequest) nutritionResult.value = estimate
   } catch (err) {
-    nutritionError.value = err instanceof Error ? err.message : 'Calculation failed.'
+    if (request === nutritionRequest) nutritionError.value = err instanceof Error ? err.message : 'Calculation failed.'
   } finally {
-    nutritionBusy.value = false
+    if (request === nutritionRequest) nutritionBusy.value = false
+  }
+}
+
+// KAN-103: the estimate on the open patient's page, from the saved profile. Nothing is saved.
+const patientSex = ref('')
+// { inputs, result }, or null.
+const patientEstimate = ref(null)
+const patientEstimateBusy = ref(false)
+const patientEstimateError = ref('')
+// As for the Calculator, so one patient's estimate can never show on another patient's page.
+let patientEstimateRequest = 0
+
+// Choosing the other sex clears the old estimate. '' clears everything.
+function setPatientSex(sex) {
+  patientEstimateRequest += 1
+  patientSex.value = sex
+  patientEstimate.value = null
+  patientEstimateBusy.value = false
+  patientEstimateError.value = ''
+}
+
+async function estimateForPatient() {
+  const profile = openPatientRow.value?.profile
+  if (user.value?.role !== 'dietitian' || !accessToken.value || !profile || !patientSex.value || patientEstimateBusy.value) return
+  const check = estimateInputs(profile)
+  if (check.status !== 'ready') return
+  const inputs = { ...check.inputs, equation_sex: patientSex.value }
+  const request = ++patientEstimateRequest
+  patientEstimate.value = null
+  patientEstimateError.value = ''
+  patientEstimateBusy.value = true
+  try {
+    const result = await requestEstimate(inputs)
+    if (request === patientEstimateRequest) patientEstimate.value = { inputs, result }
+  } catch (err) {
+    if (request === patientEstimateRequest) {
+      patientEstimateError.value = err instanceof Error ? err.message : 'Could not get the nutrition estimate. Try again.'
+    }
+  } finally {
+    if (request === patientEstimateRequest) patientEstimateBusy.value = false
   }
 }
 
 
 // PB-036: Patient profile form (prototype; synthetic data only)
-const patientProfile = ref({
-  date_of_birth: '',
-  height_cm: '',
-  weight_kg: '',
-  activity_level: '',
-  dietary_goal: '',
-  allergies: '',
-  allergies_none: false,
-  medical_conditions: '',
-  medical_conditions_none: false,
-})
+const patientProfile = ref(emptyProfileForm())
 const profileLoading = ref(false)
 const profileSaving = ref(false)
 const profileError = ref('')
@@ -95,6 +158,9 @@ const profileSaveError = ref('')
 const myProfile = ref(null)
 const profileLoaded = ref(false)
 const myEditor = ref(null)
+const profileConflict = ref(false)
+const profileReloading = ref(false)
+const myEditorKey = ref(0)
 
 // PB-035: dietitian dashboard. Only uses protected, assignment-scoped endpoints.
 const assignedPatients = ref([])
@@ -108,6 +174,11 @@ const assignedError = ref('')
 const editor = ref(null)
 const editorSaving = ref(false)
 const editorError = ref('')
+// True after a save was rejected because someone else saved the profile first.
+const editorConflict = ref(false)
+const editorReloading = ref(false)
+// Changing the key rebuilds the form, so it starts again from the reloaded profile.
+const editorKey = ref(0)
 const editorNotice = ref('')
 const patientSearch = ref('')
 const patientFilter = ref('all')
@@ -160,13 +231,6 @@ function profileFor(patientId) {
   return assignedPatients.value.find((patient) => patient.user_id === patientId)
 }
 
-function emptyProfileForm() {
-  return {
-    date_of_birth: '', height_cm: '', weight_kg: '',
-    activity_level: '', dietary_goal: '', allergies: '', allergies_none: false, medical_conditions: '', medical_conditions_none: false,
-  }
-}
-
 function resetDietitianData() {
   assignedPatients.value = []
   roster.value = []
@@ -179,10 +243,15 @@ function resetDietitianData() {
   openPatientId.value = null
   patientSearch.value = ''
   patientFilter.value = 'all'
+  clearPreferences()
+  setPatientSex('')
   closeEditor()
 }
 
 function closeEditor() {
+  // The list still holds the old profile after a rejected save.
+  if (editorConflict.value) loadAssignedPatients()
+  editorConflict.value = false
   editor.value = null
   editorError.value = ''
   editorNotice.value = ''
@@ -194,12 +263,14 @@ function dismissInviteSent() {
 }
 
 function openCreateAccount() {
+  editorConflict.value = false
   editor.value = { mode: 'account', patientId: '', patientNumber: null, fullName: '', email: '', form: emptyProfileForm() }
   editorError.value = ''
   editorNotice.value = ''
 }
 
 function openCreateProfile(item) {
+  editorConflict.value = false
   editor.value = {
     mode: 'create', patientId: item.patient_id, patientNumber: item.patient_number,
     fullName: item.full_name, email: '', form: emptyProfileForm(),
@@ -211,16 +282,10 @@ function openCreateProfile(item) {
 function openEditProfile(row) {
   const p = row.profile
   if (!p) return
+  editorConflict.value = false
   editor.value = {
     mode: 'edit', patientId: row.patient_id, patientNumber: row.patient_number, fullName: row.full_name, email: '',
-    form: {
-      date_of_birth: p.date_of_birth ?? '',
-      height_cm: p.height_cm == null ? '' : String(p.height_cm),
-      weight_kg: p.weight_kg == null ? '' : String(p.weight_kg),
-      activity_level: p.activity_level ?? '',
-      dietary_goal: p.dietary_goal ?? '',
-      ...profileAnswers(p.allergies, p.medical_conditions),
-    },
+    form: formFromProfile(p),
   }
   editorError.value = ''
   editorNotice.value = ''
@@ -234,12 +299,17 @@ const openPatientRow = computed(() => patientRows.value.find((row) => row.patien
 
 function openPatient(patientId) {
   closeEditor()
+  clearPreferences()
+  setPatientSex('')
   inviteNotice.value = ''
   inviteError.value = ''
   openPatientId.value = patientId
+  loadPreferences()
 }
 
 function closePatient() {
+  clearPreferences()
+  setPatientSex('')
   openPatientId.value = null
   editorNotice.value = ''
   inviteNotice.value = ''
@@ -323,18 +393,24 @@ async function saveAssignedProfile() {
     const response = await fetch(`/api/patients/assigned/${encodeURIComponent(current.patientId)}`, {
       method: mode === 'create' ? 'POST' : 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken.value}` },
-      body: JSON.stringify(profileFormToPayload(form)),
+      body: JSON.stringify(mode === 'create' ? profileFormToPayload(form) : profileFormToUpdate(form)),
     })
     const data = await readJsonResponse(response)
     if (!response.ok) {
       if (response.status === 401) throw new Error('Session expired. Please sign in again.')
       if (response.status === 403) throw new Error('This account does not have dietitian access or must change its password first.')
       if (response.status === 404) throw new Error('This patient is not assigned to you, or no profile exists for them yet.')
+      if (response.status === 409 && mode === 'edit') {
+        editorConflict.value = true
+        return
+      }
       if (response.status === 409) throw new Error('A profile already exists for this patient. Use Edit instead.')
       if (response.status === 422) throw new Error('Check the date, height, weight and selected options.')
       throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save patient profile.')
     }
     editor.value = null
+    // The old estimate was for the old profile.
+    setPatientSex('')
     openPatientId.value = current.patientId
     await loadAssignedPatients()
     editorNotice.value = mode === 'create' ? 'Patient profile created.' : 'Patient profile updated.'
@@ -342,6 +418,30 @@ async function saveAssignedProfile() {
     editorError.value = err instanceof Error ? err.message : 'Could not save patient profile.'
   } finally {
     editorSaving.value = false
+  }
+}
+
+// After a rejected save: fetch this patient's latest profile and start the form again from it.
+async function reloadAssignedEditor() {
+  const current = editor.value
+  if (!current || editorReloading.value) return
+  editorReloading.value = true
+  editorError.value = ''
+  try {
+    const response = await fetch(`/api/patients/assigned/${encodeURIComponent(current.patientId)}`, {
+      headers: { Authorization: `Bearer ${accessToken.value}` },
+    })
+    const data = await readJsonResponse(response)
+    if (!response.ok) throw new Error('Could not load the latest answers. Try again.')
+    if (editor.value !== current) return
+    editor.value = { ...current, form: formFromProfile(data) }
+    editorKey.value += 1
+    editorConflict.value = false
+    loadAssignedPatients()
+  } catch {
+    editorError.value = 'Could not load the latest answers. Try again.'
+  } finally {
+    editorReloading.value = false
   }
 }
 
@@ -371,24 +471,19 @@ async function loadAssignedPatients() {
 }
 
 function clearPatientProfile() {
+  clearPreferences()
   patientProfile.value = emptyProfileForm()
   myProfile.value = null
   profileLoaded.value = false
   myEditor.value = null
+  profileConflict.value = false
   profileError.value = ''
   profileSaveError.value = ''
   profileNotice.value = ''
 }
 
 function mapPatientProfile(value) {
-  patientProfile.value = {
-    date_of_birth: value.date_of_birth ?? '',
-    height_cm: value.height_cm == null ? '' : String(value.height_cm),
-    weight_kg: value.weight_kg == null ? '' : String(value.weight_kg),
-    activity_level: value.activity_level ?? '',
-    dietary_goal: value.dietary_goal ?? '',
-    ...profileAnswers(value.allergies, value.medical_conditions),
-  }
+  patientProfile.value = formFromProfile(value)
 }
 
 async function loadPatientProfile() {
@@ -423,64 +518,24 @@ async function loadPatientProfile() {
 }
 
 // KAN-44: required profile fields. Allergies and medical conditions need an answer:
-// either text, or the "No known" box, which saves "None".
+// a ticked item, text, or the "No known" box, which saves "None". Those rules are in lib/patientAnswers.js.
 const PROFILE_REQUIRED_FIELDS = [
   ['date_of_birth', 'date of birth'],
   ['height_cm', 'height'],
   ['weight_kg', 'weight'],
   ['activity_level', 'activity level'],
-  ['dietary_goal', 'dietary goal'],
+  ['dietary_goal', 'weight goal'],
 ]
 
-// A saved "None" loads as the box being ticked, with an empty text box.
-function answerFields(value) {
-  const saved = String(value ?? '')
-  const none = saved.trim().toLowerCase() === 'none'
-  return { text: none ? '' : saved, none }
-}
-
-function profileAnswers(allergies, conditions) {
-  const a = answerFields(allergies)
-  const c = answerFields(conditions)
-  return {
-    allergies: a.text,
-    allergies_none: a.none,
-    medical_conditions: c.text,
-    medical_conditions_none: c.none,
-  }
-}
-
-function answerErrors(p) {
-  const missing = []
-  if (!p.allergies_none && String(p.allergies ?? '').trim() === '') {
-    missing.push('allergies (fill in or tick "No known allergies")')
-  }
-  if (!p.medical_conditions_none && String(p.medical_conditions ?? '').trim() === '') {
-    missing.push('medical conditions (fill in or tick "No known medical conditions")')
-  }
-  return missing
-}
-
 function requiredProfileError(p) {
-  const missing = [
-    ...PROFILE_REQUIRED_FIELDS
-      .filter(([key]) => String(p[key] ?? '').trim() === '')
-      .map(([, label]) => label),
-    ...answerErrors(p),
-  ]
-  return missing.length ? `Complete the required fields: ${missing.join(', ')}.` : ''
-}
-
-function profileFormToPayload(p) {
-  return {
-    date_of_birth: p.date_of_birth || null,
-    height_cm: p.height_cm === '' ? null : Number(p.height_cm),
-    weight_kg: p.weight_kg === '' ? null : Number(p.weight_kg),
-    activity_level: p.activity_level || null,
-    dietary_goal: p.dietary_goal || null,
-    allergies: p.allergies_none ? 'None' : p.allergies.trim(),
-    medical_conditions: p.medical_conditions_none ? 'None' : p.medical_conditions.trim(),
-  }
+  const missing = PROFILE_REQUIRED_FIELDS
+    .filter(([key]) => String(p[key] ?? '').trim() === '')
+    .map(([, label]) => label)
+  return [
+    missing.length ? `Complete the required fields: ${missing.join(', ')}.` : '',
+    allergiesError(p),
+    conditionsError(p),
+  ].filter(Boolean).join(' ')
 }
 
 async function savePatientProfile() {
@@ -500,11 +555,15 @@ async function savePatientProfile() {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${accessToken.value}`,
       },
-      body: JSON.stringify(profileFormToPayload(patientProfile.value)),
+      body: JSON.stringify(profileFormToUpdate(patientProfile.value)),
     })
     const data = await readJsonResponse(response)
     if (!response.ok) {
       if (response.status === 401) throw new Error('Session expired. Please sign in again.')
+      if (response.status === 409) {
+        profileConflict.value = true
+        return
+      }
       if (response.status === 422) throw new Error('Check the date, height, weight and selected options.')
       throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save profile.')
     }
@@ -525,22 +584,362 @@ function openMyProfileEditor() {
   else patientProfile.value = emptyProfileForm()
   profileNotice.value = ''
   profileSaveError.value = ''
+  profileConflict.value = false
   myEditor.value = {
     mode: 'self', patientId: '', patientNumber: user.value?.patient_number ?? null,
     fullName: user.value?.full_name ?? '', email: '', form: patientProfile.value,
   }
 }
 
+// After a rejected save: fetch the latest profile and start the form again from it.
+async function reloadMyEditor() {
+  if (profileReloading.value) return
+  profileReloading.value = true
+  profileSaveError.value = ''
+  await loadPatientProfile()
+  profileReloading.value = false
+  if (!myProfile.value) {
+    profileSaveError.value = 'Could not load the latest answers. Try again.'
+    return
+  }
+  if (!myEditor.value) return
+  openMyProfileEditor()
+  myEditorKey.value += 1
+}
+
 function closeMyEditor() {
+  if (profileConflict.value) loadPatientProfile()
+  profileConflict.value = false
   myEditor.value = null
   profileSaveError.value = ''
+}
+
+// KAN-93: food preferences and daily budget, for the signed-in patient or the dietitian's open patient.
+// Saving replaces the whole record, so preferences stays null until the server has sent it,
+// and the form opens only from a record that has just loaded.
+const preferences = ref(null)
+const preferencesOpening = ref(false)
+const preferencesError = ref('')
+const preferencesNotice = ref('')
+const preferencesEditor = ref(null)
+const preferencesSaving = ref(false)
+const preferencesSaveError = ref('')
+const preferencesFieldErrors = ref({})
+// True when someone else saved the record after the form was opened.
+const preferencesConflict = ref(false)
+// Goes up with every request and every clear. A reply with an older number is ignored,
+// so one patient's preferences can never show on another patient's page.
+let preferencesRequest = 0
+
+function clearPreferences() {
+  preferencesRequest += 1
+  preferences.value = null
+  preferencesOpening.value = false
+  preferencesError.value = ''
+  preferencesNotice.value = ''
+  preferencesSaving.value = false
+  closePreferencesEditor()
+}
+
+function closePreferencesEditor() {
+  preferencesEditor.value = null
+  preferencesSaveError.value = ''
+  preferencesFieldErrors.value = {}
+  preferencesConflict.value = false
+}
+
+function preferencesUrl() {
+  if (user.value?.role === 'patient') return '/api/patients/me/preferences'
+  if (user.value?.role === 'dietitian' && openPatientId.value) {
+    return `/api/patients/assigned/${encodeURIComponent(openPatientId.value)}/preferences`
+  }
+  return ''
+}
+
+// Returns true when the record loaded and is still the one wanted.
+async function loadPreferences() {
+  const url = preferencesUrl()
+  if (!url || !accessToken.value) return false
+  const request = ++preferencesRequest
+  preferencesError.value = ''
+  preferencesNotice.value = ''
+  try {
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken.value}` } })
+    const data = await readJsonResponse(response)
+    if (request !== preferencesRequest) return false
+    if (!response.ok) throw new Error(preferencesRequestError(response.status, data?.detail, 'Unable to load food preferences.'))
+    const record = readPreferences(data)
+    if (!record) throw new Error('Unexpected food preferences response.')
+    preferences.value = record
+    return true
+  } catch (err) {
+    if (request !== preferencesRequest) return false
+    preferences.value = null
+    preferencesError.value = err instanceof TypeError
+      ? 'We could not reach NutriSolve. Check your connection and try again.'
+      : err instanceof Error ? err.message : 'Unable to load food preferences.'
+    return false
+  }
+}
+
+// Loads the latest record first, so the form never starts from old or missing data.
+async function openPreferencesEditor() {
+  if (preferencesOpening.value || preferencesEditor.value) return
+  preferencesOpening.value = true
+  const loaded = await loadPreferences()
+  preferencesOpening.value = false
+  if (!loaded) return
+  const person = user.value.role === 'patient' ? user.value : openPatientRow.value
+  preferencesSaveError.value = ''
+  preferencesFieldErrors.value = {}
+  preferencesConflict.value = false
+  preferencesEditor.value = {
+    patientNumber: person?.patient_number ?? null,
+    fullName: person?.full_name ?? '',
+    form: formFromPreferences(preferences.value),
+    updatedAt: preferences.value.updated_at,
+  }
+}
+
+// After a conflict: puts the latest saved answers in the open form, in place of what was entered.
+async function reloadPreferencesEditor() {
+  const editor = preferencesEditor.value
+  if (!editor || preferencesOpening.value) return
+  preferencesOpening.value = true
+  preferencesSaveError.value = ''
+  const loaded = await loadPreferences()
+  preferencesOpening.value = false
+  if (preferencesEditor.value !== editor) return
+  if (!loaded) {
+    preferencesSaveError.value = preferencesError.value
+    return
+  }
+  preferencesFieldErrors.value = {}
+  preferencesConflict.value = false
+  preferencesEditor.value = {
+    ...editor,
+    form: formFromPreferences(preferences.value),
+    updatedAt: preferences.value.updated_at,
+  }
+}
+
+async function savePreferences() {
+  const url = preferencesUrl()
+  if (!url || !accessToken.value || !preferencesEditor.value || preferencesSaving.value) return
+  const { form, updatedAt } = preferencesEditor.value
+  if (Object.keys(preferencesErrors(form)).length) return
+  const request = ++preferencesRequest
+  preferencesSaving.value = true
+  preferencesSaveError.value = ''
+  preferencesFieldErrors.value = {}
+  try {
+    const response = await fetch(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken.value}` },
+      body: JSON.stringify(preferencesToPayload(form, updatedAt)),
+    })
+    const data = await readJsonResponse(response)
+    if (request !== preferencesRequest) return
+    if (response.status === 409) {
+      preferencesConflict.value = true
+      return
+    }
+    if (response.status === 422) {
+      const problems = preferencesServerErrors(data?.detail)
+      preferencesFieldErrors.value = problems.fields
+      preferencesSaveError.value = problems.message
+      return
+    }
+    if (!response.ok) throw new Error(preferencesRequestError(response.status, data?.detail, 'Could not save food preferences.'))
+    const record = readPreferences(data)
+    if (!record) throw new Error('We could not confirm the save. Try again.')
+    preferences.value = record
+    closePreferencesEditor()
+    preferencesNotice.value = 'Food preferences saved.'
+  } catch (err) {
+    if (request !== preferencesRequest) return
+    preferencesSaveError.value = err instanceof TypeError
+      ? 'We could not reach NutriSolve. Your changes may not be saved. Try again.'
+      : err instanceof Error ? err.message : 'Could not save food preferences.'
+  } finally {
+    if (request === preferencesRequest) preferencesSaving.value = false
+  }
+}
+
+
+// KAN-97: recipes. Admins create and edit them, dietitians only read them, and patients never request them.
+// Saving replaces the whole recipe, so the edit form opens only from a recipe that has just loaded.
+const recipePage = ref(0)
+const recipeList = ref({ rows: [], hasNext: false })
+const recipesLoading = ref(false)
+const recipesError = ref('')
+const openRecipeId = ref(null)
+const recipe = ref(null)
+const recipeError = ref('')
+const recipeNotice = ref('')
+const recipeOpening = ref(false)
+const recipeEditor = ref(null)
+const recipeSaving = ref(false)
+const recipeSaveError = ref('')
+const recipeFieldErrors = ref({})
+// Goes up with every request and every clear. A reply with an older number is ignored, as for preferences.
+let recipeRequest = 0
+
+function closeRecipeEditor() {
+  recipeEditor.value = null
+  recipeSaveError.value = ''
+  recipeFieldErrors.value = {}
+}
+
+function clearOpenRecipe() {
+  recipeRequest += 1
+  openRecipeId.value = null
+  recipe.value = null
+  recipeError.value = ''
+  recipeNotice.value = ''
+  recipeOpening.value = false
+  recipeSaving.value = false
+  closeRecipeEditor()
+}
+
+function clearRecipes() {
+  clearOpenRecipe()
+  recipePage.value = 0
+  recipeList.value = { rows: [], hasNext: false }
+  recipesLoading.value = false
+  recipesError.value = ''
+}
+
+async function loadRecipes(page = recipePage.value) {
+  if (!canViewRecipes(user.value?.role) || !accessToken.value) return
+  const request = ++recipeRequest
+  recipePage.value = page
+  recipesLoading.value = true
+  recipesError.value = ''
+  recipeList.value = { rows: [], hasNext: false }
+  try {
+    const response = await fetch(`/api/recipes?${pageQuery(page)}`, { headers: { Authorization: `Bearer ${accessToken.value}` } })
+    const data = await readJsonResponse(response)
+    if (request !== recipeRequest) return
+    if (!response.ok) throw new Error(recipeRequestError(response.status, data?.detail, 'Unable to load recipes.'))
+    const recipes = readRecipeList(data)
+    if (!recipes) throw new Error('Unexpected recipe list response.')
+    recipeList.value = splitPage(recipes)
+  } catch (err) {
+    if (request !== recipeRequest) return
+    recipesError.value = err instanceof TypeError
+      ? 'We could not reach NutriSolve. Check your connection and try again.'
+      : err instanceof Error ? err.message : 'Unable to load recipes.'
+  } finally {
+    if (request === recipeRequest) recipesLoading.value = false
+  }
+}
+
+// Returns true when the open recipe loaded and is still the one wanted.
+async function loadRecipe() {
+  if (!canViewRecipes(user.value?.role) || !accessToken.value || !openRecipeId.value) return false
+  const request = ++recipeRequest
+  recipeError.value = ''
+  recipeNotice.value = ''
+  try {
+    const response = await fetch(`/api/recipes/${encodeURIComponent(openRecipeId.value)}`, {
+      headers: { Authorization: `Bearer ${accessToken.value}` },
+    })
+    const data = await readJsonResponse(response)
+    if (request !== recipeRequest) return false
+    if (!response.ok) throw new Error(recipeRequestError(response.status, data?.detail, 'Unable to load this recipe.'))
+    const record = readRecipe(data)
+    if (!record) throw new Error('Unexpected recipe response.')
+    recipe.value = record
+    return true
+  } catch (err) {
+    if (request !== recipeRequest) return false
+    recipe.value = null
+    recipeError.value = err instanceof TypeError
+      ? 'We could not reach NutriSolve. Check your connection and try again.'
+      : err instanceof Error ? err.message : 'Unable to load this recipe.'
+    return false
+  }
+}
+
+function openRecipe(recipeId) {
+  clearOpenRecipe()
+  openRecipeId.value = recipeId
+  loadRecipe()
+}
+
+// The list is loaded again, on the same page, because a save may have changed it.
+function closeRecipe() {
+  clearOpenRecipe()
+  loadRecipes()
+}
+
+function openNewRecipe() {
+  if (!canManageRecipes(user.value?.role)) return
+  closeRecipeEditor()
+  recipeEditor.value = { id: '', status: '', form: emptyRecipeForm() }
+}
+
+// Loads the latest recipe first, so the form never starts from old or missing data.
+async function openRecipeEditor() {
+  if (!canManageRecipes(user.value?.role) || recipeOpening.value || recipeEditor.value) return
+  recipeOpening.value = true
+  const loaded = await loadRecipe()
+  recipeOpening.value = false
+  if (!loaded) return
+  closeRecipeEditor()
+  recipeEditor.value = { id: recipe.value.id, status: recipe.value.status, form: formFromRecipe(recipe.value) }
+}
+
+async function saveRecipe() {
+  if (!canManageRecipes(user.value?.role) || !accessToken.value || !recipeEditor.value || recipeSaving.value) return
+  const { id, form } = recipeEditor.value
+  if (Object.keys(recipeErrors(form)).length) return
+  const request = ++recipeRequest
+  recipeSaving.value = true
+  recipeSaveError.value = ''
+  recipeFieldErrors.value = {}
+  try {
+    const response = await fetch(id ? `/api/recipes/${encodeURIComponent(id)}` : '/api/recipes', {
+      method: id ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken.value}` },
+      body: JSON.stringify(recipeToPayload(form)),
+    })
+    const data = await readJsonResponse(response)
+    if (request !== recipeRequest) return
+    if (response.status === 409 || response.status === 422) {
+      const problems = recipeServerErrors(response.status, data?.detail)
+      recipeFieldErrors.value = problems.fields
+      recipeSaveError.value = problems.message
+      return
+    }
+    if (!response.ok) throw new Error(recipeRequestError(response.status, data?.detail, 'Could not save the recipe.'))
+    const record = readRecipe(data)
+    if (!record) throw new Error('We could not confirm the save. Check the recipe list before trying again.')
+    closeRecipeEditor()
+    openRecipeId.value = record.id
+    recipe.value = record
+    recipeNotice.value = id ? 'Recipe saved as a draft.' : 'Recipe added as a draft.'
+  } catch (err) {
+    if (request !== recipeRequest) return
+    recipeSaveError.value = err instanceof TypeError
+      ? 'We could not reach NutriSolve. The recipe may not be saved. Try again.'
+      : err instanceof Error ? err.message : 'Could not save the recipe.'
+  } finally {
+    if (request === recipeRequest) recipeSaving.value = false
+  }
 }
 
 
 function selectSection(sectionId) {
   activeSection.value = sectionId
+  clearPreferences()
+  setPatientSex('')
+  clearRecipes()
+  if (sectionId === 'recipes') loadRecipes()
   if (sectionId === 'patients') openPatientId.value = null
   if ((sectionId === 'profile' || sectionId === 'overview') && user.value?.role === 'patient') loadPatientProfile()
+  if (sectionId === 'profile' && user.value?.role === 'patient') loadPreferences()
   if (sectionId === 'patients' && user.value?.role === 'dietitian') loadAssignedPatients()
   if (sectionId === 'overview' && user.value?.role === 'dietitian') loadRoster()
 }
@@ -725,6 +1124,7 @@ const roleNavigation = computed(() => {
         { id: 'overview', label: 'Home', icon: House },
         { id: 'patients', label: 'Patients', icon: Users },
         { id: 'nutrition', label: 'Calculator', icon: Calculator },
+        { id: 'recipes', label: 'Recipes', icon: BookOpen },
         { id: 'plans', label: 'Meal plans', icon: CalendarDays },
       ]
     case 'admin':
@@ -758,7 +1158,6 @@ const emptyStates = {
   plans: { icon: CalendarDays, title: 'Meal plans', text: 'Meal plans waiting for your review will appear here.' },
   myplans: { icon: CalendarDays, title: 'My plan', text: 'Your meal plan will appear here once your dietitian approves it.' },
   users: { icon: Users, title: 'People', text: 'Accounts and their roles will appear here.' },
-  recipes: { icon: BookOpen, title: 'Recipes', text: 'Recipes will appear here.' },
 }
 const fallbackEmptyState = { icon: House, title: 'Nothing here yet', text: 'Choose a section from the menu.' }
 const emptyState = computed(() => emptyStates[activeSection.value] ?? fallbackEmptyState)
@@ -847,7 +1246,8 @@ async function submitForm() {
     activeSection.value = 'overview'
     clearPatientProfile()
     resetDietitianData()
-    nutritionResult.value = null
+    clearRecipes()
+    clearNutritionResult()
     if (user.value.role === 'dietitian') loadRoster()
     if (user.value.role === 'patient') loadPatientProfile()
     message.value = 'Login successful.'
@@ -870,7 +1270,8 @@ function logout() {
   activeSection.value = 'overview'
   clearPatientProfile()
   resetDietitianData()
-  nutritionResult.value = null
+  clearRecipes()
+  clearNutritionResult()
   error.value = ''
   message.value = ''
 }
@@ -962,6 +1363,45 @@ function logout() {
                   @edit="openEditProfile(openPatientRow)"
                   @complete="openCreateProfile(openPatientRow)"
                   @resend="(email) => resendInvite(openPatientRow, email)"
+                >
+                  <template #preferences>
+                    <PreferencesCard
+                      :preferences="preferences"
+                      :opening="preferencesOpening"
+                      :error="preferencesError"
+                      :notice="preferencesNotice"
+                      @edit="openPreferencesEditor"
+                      @retry="loadPreferences"
+                    />
+                  </template>
+                  <template #nutrition>
+                    <NutritionCard
+                      :has-profile="openPatientRow.has_profile"
+                      :profile="openPatientRow.profile"
+                      :profile-loading="assignedLoading"
+                      :profile-error="assignedError"
+                      :sex="patientSex"
+                      :estimate="patientEstimate"
+                      :busy="patientEstimateBusy"
+                      :error="patientEstimateError"
+                      @update:sex="setPatientSex"
+                      @submit="estimateForPatient"
+                      @edit="openEditProfile(openPatientRow)"
+                      @retry="loadAssignedPatients"
+                    />
+                  </template>
+                </PatientPage>
+                <PreferencesForm
+                  v-if="preferencesEditor"
+                  :editor="preferencesEditor"
+                  :saving="preferencesSaving"
+                  :error="preferencesSaveError"
+                  :field-errors="preferencesFieldErrors"
+                  :conflict="preferencesConflict"
+                  :reloading="preferencesOpening"
+                  @save="savePreferences"
+                  @reload="reloadPreferencesEditor"
+                  @close="closePreferencesEditor"
                 />
               </template>
               <template v-else>
@@ -980,9 +1420,13 @@ function logout() {
               </template>
               <PatientForm
                 v-if="editor"
+                :key="editorKey"
                 :editor="editor"
                 :saving="editorSaving"
                 :error="editorError"
+                :conflict="editorConflict"
+                :reloading="editorReloading"
+                @reload="reloadAssignedEditor"
                 @save="saveAssignedProfile"
                 @close="closeEditor"
               />
@@ -1014,14 +1458,76 @@ function logout() {
                 @edit="openMyProfileEditor"
                 @fill="openMyProfileEditor"
                 @retry="loadPatientProfile"
+              >
+                <template #preferences>
+                  <PreferencesCard
+                    :preferences="preferences"
+                    :opening="preferencesOpening"
+                    :error="preferencesError"
+                    :notice="preferencesNotice"
+                    @edit="openPreferencesEditor"
+                    @retry="loadPreferences"
+                  />
+                </template>
+              </MyProfilePage>
+              <PreferencesForm
+                v-if="preferencesEditor"
+                :editor="preferencesEditor"
+                :saving="preferencesSaving"
+                :error="preferencesSaveError"
+                :field-errors="preferencesFieldErrors"
+                :conflict="preferencesConflict"
+                :reloading="preferencesOpening"
+                @save="savePreferences"
+                @reload="reloadPreferencesEditor"
+                @close="closePreferencesEditor"
               />
               <PatientForm
                 v-if="myEditor"
+                :key="myEditorKey"
                 :editor="myEditor"
                 :saving="profileSaving"
                 :error="profileSaveError"
+                :conflict="profileConflict"
+                :reloading="profileReloading"
+                @reload="reloadMyEditor"
                 @save="savePatientProfile"
                 @close="closeMyEditor"
+              />
+            </div>
+            <div v-else-if="activeSection === 'recipes' && canViewRecipes(user.role)">
+              <RecipePage
+                v-if="openRecipeId"
+                :recipe="recipe"
+                :opening="recipeOpening"
+                :error="recipeError"
+                :notice="recipeNotice"
+                :can-manage="canManageRecipes(user.role)"
+                @back="closeRecipe"
+                @edit="openRecipeEditor"
+                @retry="loadRecipe"
+              />
+              <RecipesPage
+                v-else
+                :recipes="recipeList.rows"
+                :page="recipePage"
+                :has-next="recipeList.hasNext"
+                :loading="recipesLoading"
+                :error="recipesError"
+                :can-manage="canManageRecipes(user.role)"
+                @open="openRecipe"
+                @add="openNewRecipe"
+                @retry="loadRecipes()"
+                @page="loadRecipes"
+              />
+              <RecipeForm
+                v-if="recipeEditor"
+                :editor="recipeEditor"
+                :saving="recipeSaving"
+                :error="recipeSaveError"
+                :field-errors="recipeFieldErrors"
+                @save="saveRecipe"
+                @close="closeRecipeEditor"
               />
             </div>
       <EmptyState v-else :icon="emptyState.icon" :title="emptyState.title" :text="emptyState.text" />

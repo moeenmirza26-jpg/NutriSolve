@@ -17,6 +17,7 @@ import unicodedata
 from psycopg.errors import UniqueViolation
 from pwdlib import PasswordHash
 from database import connect
+from mailer import MailError, app_base_url
 
 
 def main() -> None:
@@ -56,7 +57,12 @@ def main() -> None:
     except UniqueViolation:
         raise SystemExit("An account with that email already exists. No account changed.")
 
-    print("\nSUCCESS: Admin account created. Sign in at https://nutrisolve-frontend.vercel.app/")
+    # The account is already saved, so a missing setting must not look like a failure.
+    try:
+        where = f"Sign in at {app_base_url()}"
+    except MailError:
+        where = "Sign in on your NutriSolve web app (set APP_BASE_URL to show its address here)."
+    print(f"\nSUCCESS: Admin account created. {where}")
 
 
 if __name__ == "__main__":

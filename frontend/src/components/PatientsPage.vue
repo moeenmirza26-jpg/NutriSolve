@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import EmptyState from '@/components/EmptyState.vue'
 import { initialsOf } from '@/lib/initials'
-import { ageFrom, answerView, goalLabel } from '@/lib/patientFormat'
+import { ageFrom, allergiesView, goalLabel } from '@/lib/patientFormat'
 import { inviteStatusLabel } from '@/invite.js'
 
 const props = defineProps({
@@ -61,7 +61,7 @@ function weightOf(row) {
 }
 
 function allergyOf(row) {
-  return answerView(row.profile?.allergies, row.has_profile)
+  return allergiesView(row.profile)
 }
 
 // KAN-106: a small label for invites that need attention. Accepted and missing invites get no label.

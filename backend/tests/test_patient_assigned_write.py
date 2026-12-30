@@ -24,6 +24,8 @@ BODY = {
     "allergies": "None",
     "medical_conditions": "None",
 }
+OPENED_AT = "2026-12-29T10:00:00Z"
+EDIT = {**BODY, "expected_updated_at": OPENED_AT}
 
 
 class AssignedPatientWriteTests(unittest.TestCase):
@@ -62,12 +64,12 @@ class AssignedPatientWriteTests(unittest.TestCase):
         self.set_role("patient")
         url = f"/patients/assigned/{self.patient_id}"
         self.assertEqual(self.client.post(url, json=BODY).status_code, 403)
-        self.assertEqual(self.client.put(url, json=BODY).status_code, 403)
+        self.assertEqual(self.client.put(url, json=EDIT).status_code, 403)
 
     def test_unauthenticated_write_is_rejected(self):
         url = f"/patients/assigned/{self.patient_id}"
         self.assertIn(self.client.post(url, json=BODY).status_code, (401, 403))
-        self.assertIn(self.client.put(url, json=BODY).status_code, (401, 403))
+        self.assertIn(self.client.put(url, json=EDIT).status_code, (401, 403))
 
     # --- create ---------------------------------------------------------
 
@@ -100,10 +102,10 @@ class AssignedPatientWriteTests(unittest.TestCase):
     def test_dietitian_edits_assigned_patient_profile(self):
         self.set_role("dietitian")
         updated = {**self.stored_row(), "weight_kg": 68.5}
-        patch_connect, _ = self.mock_db([{"ok": 1}, updated])
+        patch_connect, _ = self.mock_db([{"ok": 1}, {"allergens": [], "conditions": []}, updated])
         with patch_connect:
             response = self.client.put(f"/patients/assigned/{self.patient_id}",
-                                       json={**BODY, "weight_kg": 68.5})
+                                       json={**EDIT, "weight_kg": 68.5})
         self.assertEqual(response.status_code, 200)
         # Decimal fields serialize as strings, matching the existing /patients/me response.
         self.assertEqual(float(response.json()["weight_kg"]), 68.5)
@@ -112,16 +114,30 @@ class AssignedPatientWriteTests(unittest.TestCase):
         self.set_role("dietitian")
         patch_connect, cursor = self.mock_db([None])
         with patch_connect:
-            response = self.client.put(f"/patients/assigned/{self.patient_id}", json=BODY)
+            response = self.client.put(f"/patients/assigned/{self.patient_id}", json=EDIT)
         self.assertEqual(response.status_code, 404)
         self.assertEqual(cursor.execute.call_count, 1)  # only the assignment check ran
 
     def test_edit_when_no_profile_exists_returns_404(self):
         self.set_role("dietitian")
-        patch_connect, _ = self.mock_db([{"ok": 1}, None])
+        patch_connect, _ = self.mock_db([{"ok": 1}, None, None, None])  # assigned, no stored lists, no row updated, no profile
         with patch_connect:
-            response = self.client.put(f"/patients/assigned/{self.patient_id}", json=BODY)
+            response = self.client.put(f"/patients/assigned/{self.patient_id}", json=EDIT)
         self.assertEqual(response.status_code, 404)
+
+    def test_edit_from_outdated_data_returns_409(self):
+        self.set_role("dietitian")
+        # Assigned, stored lists, no row updated, but the profile exists: someone else saved first.
+        patch_connect, _ = self.mock_db([{"ok": 1}, {"allergens": [], "conditions": []}, None, {"ok": 1}])
+        with patch_connect:
+            response = self.client.put(f"/patients/assigned/{self.patient_id}", json=EDIT)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"], "This profile has changed since you opened it")
+
+    def test_edit_without_the_opened_time_is_rejected(self):
+        self.set_role("dietitian")
+        response = self.client.put(f"/patients/assigned/{self.patient_id}", json=BODY)
+        self.assertEqual(response.status_code, 422)
 
     # --- validation -----------------------------------------------------
 
@@ -130,7 +146,7 @@ class AssignedPatientWriteTests(unittest.TestCase):
         patch_connect, _ = self.mock_db([])
         with patch_connect as connect_mock:
             response = self.client.put(f"/patients/assigned/{self.patient_id}",
-                                       json={**BODY, "activity_level": "couch_potato"})
+                                       json={**EDIT, "activity_level": "couch_potato"})
         self.assertEqual(response.status_code, 422)
         connect_mock.assert_not_called()
 

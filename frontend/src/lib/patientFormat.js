@@ -1,4 +1,5 @@
 // Display helpers for patient data. They only format what the API returns; they never invent values.
+import { ALLERGEN_OPTIONS, CONDITION_OPTIONS, isNoneText, itemLabels } from './patientAnswers.js'
 
 export const ACTIVITY_OPTIONS = [
   { value: 'sedentary', label: 'Sedentary', description: 'Mostly sitting, such as a desk job, little or no exercise' },
@@ -8,10 +9,16 @@ export const ACTIVITY_OPTIONS = [
   { value: 'very_active', label: 'Very active', description: 'Hard daily training or a physically demanding job' },
 ]
 
+// KAN-104: the goals a user can choose. Keep the values in step with validate_goal in backend/patients.py.
+export const GOAL_OPTIONS = [
+  { value: 'weight_loss', label: 'Lose weight' },
+  { value: 'maintenance', label: 'Maintain weight' },
+  { value: 'weight_gain', label: 'Gain weight' },
+]
+
+// Every goal a profile can have. general_health is no longer offered, but older profiles still have it.
 export const GOAL_LABELS = {
-  maintenance: 'Maintenance',
-  weight_loss: 'Weight loss',
-  weight_gain: 'Weight gain',
+  ...Object.fromEntries(GOAL_OPTIONS.map((option) => [option.value, option.label])),
   general_health: 'General health',
 }
 
@@ -51,11 +58,22 @@ export function bmiFrom(heightCm, weightKg) {
   return (Number(weightKg) / (metres * metres)).toFixed(1)
 }
 
-// Allergies and medical conditions. "kind" is 'text' for a real answer, otherwise 'muted'.
-export function answerView(value, hasProfile) {
-  if (!hasProfile) return { kind: 'muted', text: 'Not answered' }
+// Allergies and medical conditions: the ticked items first, then the "Other" text.
+// "kind" is 'text' for a real answer, otherwise 'muted'.
+function answerView(options, items, value) {
+  const labels = itemLabels(options, items)
   const text = String(value ?? '').trim()
-  if (!text) return { kind: 'muted', text: 'Not answered' }
-  if (text.toLowerCase() === 'none') return { kind: 'muted', text: 'None known' }
-  return { kind: 'text', text }
+  if (labels.length === 0 && isNoneText(text)) return { kind: 'muted', text: 'None known' }
+  const parts = text && !isNoneText(text) ? [...labels, text] : labels
+  if (parts.length === 0) return { kind: 'muted', text: 'Not answered' }
+  return { kind: 'text', text: parts.join(', ') }
+}
+
+// Both take a profile from the API, or null when there is none.
+export function allergiesView(profile) {
+  return answerView(ALLERGEN_OPTIONS, profile?.allergens, profile?.allergies)
+}
+
+export function conditionsView(profile) {
+  return answerView(CONDITION_OPTIONS, profile?.conditions, profile?.medical_conditions)
 }
