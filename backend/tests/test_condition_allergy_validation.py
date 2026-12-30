@@ -35,6 +35,8 @@ BASE = {
 }
 ACCOUNT = {**BASE, "full_name": "Synthetic Patient", "email": "synthetic.patient@example.com"}
 TEXT_FIELDS = ("allergies", "medical_conditions")
+# Required on every update, so that a 422 comes from the value under test and not from a missing field.
+UPDATE = {"expected_updated_at": "2026-01-01T00:00:00+00:00"}
 
 
 class ApiTestCase(unittest.TestCase):
@@ -68,6 +70,8 @@ class ApiTestCase(unittest.TestCase):
         return {"user_id": self.patient_id, **BASE, "allergens": [], "conditions": [], **extra}
 
     def assert_rejected_before_database(self, method, url, body):
+        if method == "PUT":
+            body = {**UPDATE, **body}
         with patch("patients.connect") as connect:
             response = self.client.request(method, url, json=body)
         self.assertEqual(response.status_code, 422, response.text)
@@ -238,7 +242,7 @@ class NoneAgainstStoredListTests(ApiTestCase):
             with self.subTest(field=field):
                 patch_connect, _ = self.mock_db(fetchone=self.stored_row(**stored))
                 with patch_connect:
-                    response = self.client.put(url, json=BASE)
+                    response = self.client.put(url, json={**BASE, **UPDATE})
                 self.assertEqual(response.status_code, 422,
                                  f'"None" was accepted for {field} while the stored list has items')
 
@@ -255,7 +259,7 @@ class NoneAgainstStoredListTests(ApiTestCase):
                 self.as_role(role)
                 patch_connect, _ = self.mock_db(fetchone=self.stored_row())
                 with patch_connect:
-                    response = self.client.put(url, json=BASE)
+                    response = self.client.put(url, json={**BASE, **UPDATE})
                 self.assertEqual(response.status_code, 200, response.text)
 
 

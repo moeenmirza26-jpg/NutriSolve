@@ -23,7 +23,8 @@ import patients
 from auth import current_user
 from patients import router as patients_router
 
-GOOD = {"diet_type": "vegetarian", "liked_foods": ["Dal"], "disliked_foods": ["Karela"], "daily_budget_pkr": 1500}
+GOOD = {"diet_type": "vegetarian", "liked_foods": ["Dal"], "disliked_foods": ["Karela"], "daily_budget_pkr": 1500,
+        "expected_updated_at": None}
 ROLES = ("patient", "dietitian")
 
 
@@ -74,7 +75,8 @@ class PreferenceValidationCase(unittest.TestCase):
         with patch("patients.connect", return_value=connection):
             response = self.send(content, role)
         self.assertEqual(response.status_code, 200, response.text[:300])
-        return cursor.execute.call_args.args[1][1:5]
+        sent = cursor.execute.call_args.args[1]
+        return tuple(sent[name] for name in ("diet_type", "liked_foods", "disliked_foods", "daily_budget_pkr"))
 
 
 class BudgetTests(PreferenceValidationCase):
