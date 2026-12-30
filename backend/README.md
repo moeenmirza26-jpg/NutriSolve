@@ -91,6 +91,16 @@ Errors: 401 when signed out, 403 for the wrong role, 404 for a missing recipe, 4
 | `salt_g` | per serving, 0 to 50 grams |
 | `ingredients` | list of 1 to 50 ingredients |
 
+**Planning fields (for the meal planner)**, all optional:
+
+| Field | Rule |
+|---|---|
+| `meal_type` | `breakfast`, `lunch`, `dinner` or `snack` |
+| `diet_type` | what the dish contains: `vegetarian`, `beef`, `fish` or `other_meat` |
+| `cost_per_serving_pkr` | whole number, 1 to 10000 |
+
+On `PUT`, a planning field that is left out keeps its stored value, and `null` clears it. Existing databases need `init_recipe_planning_db.py` run once.
+
 Leave a nutrient out, or send `null`, when it is unknown. It is stored and returned as `null`, never as 0. The status is set by the server: a new recipe is `draft`, and any edit sets it back to `draft`. Approval is not in this release.
 
 **Ingredient fields**
@@ -111,6 +121,22 @@ Allergen codes: `peanuts`, `tree_nuts`, `milk`, `eggs`, `wheat`, `fish`, `shellf
 - NaN and Infinity are rejected for every number.
 - Unknown fields, including `status`, return 422.
 - Duplicate allergen codes in one ingredient are removed.
+
+**Importing recipes (CSV).** `import_recipes.py` adds many recipes at once. Copy the layout of `recipes_example.csv`, with **one row per ingredient**, and save from Excel as "CSV UTF-8".
+
+| Column | What to put |
+|---|---|
+| `recipe` | the recipe name, on every row |
+| `servings`, `meal_type`, `diet_type`, `cost_per_serving_pkr`, nutrient columns | on the recipe's first row. Nutrients and cost are **per serving** |
+| `ingredient`, `amount`, `unit` | one ingredient per row. Amounts are for the **whole recipe** |
+| `allergens` | codes separated by `;`, `none` if checked with none found, blank if not checked |
+
+Required columns: `recipe`, `servings`, `ingredient`, `amount`, `unit`, `allergens`. Run from the project root:
+
+    .\backend\.venv\Scripts\python.exe .\backend\import_recipes.py my_recipes.csv --check
+    .\backend\.venv\Scripts\python.exe .\backend\import_recipes.py my_recipes.csv
+
+`--check` only reports. A recipe with any mistake is rejected whole and listed with the row number. A name already in the database is skipped, so running a file twice is safe. Imported recipes are drafts.
 
 **First admin account:** run `create_admin.py` from the project root in the terminal. It asks for a name, email and password, and you type the password at the prompt.
 

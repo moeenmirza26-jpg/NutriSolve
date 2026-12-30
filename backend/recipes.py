@@ -21,9 +21,15 @@ from validation import SafeRoute, check_storable_text
 router = APIRouter(prefix='/recipes', tags=['Recipes'], route_class=SafeRoute)
 
 Unit = Literal['g', 'ml', 'piece']
+MealType = Literal['breakfast', 'lunch', 'dinner', 'snack']
+# What the dish contains, matched to a patient's diet by the meal planner.
+RecipeDiet = Literal['vegetarian', 'beef', 'fish', 'other_meat']
+# KAN-117. Keep these in step with recipe_planning_schema.sql.
+PLANNING_FIELDS = ('meal_type', 'diet_type', 'cost_per_serving_pkr')
 NUTRIENTS = ('calories_kcal', 'protein_g', 'carbs_g', 'fat_g', 'salt_g', 'free_sugars_g', 'saturated_fat_g')
 RECIPE_COLUMNS = """id, name, servings, status, calories_kcal, protein_g, carbs_g, fat_g,
-                    salt_g, free_sugars_g, saturated_fat_g, created_at, updated_at"""
+                    salt_g, free_sugars_g, saturated_fat_g, meal_type, diet_type, cost_per_serving_pkr,
+                    created_at, updated_at"""
 
 
 def _collapse_name(value: str, label: str, max_length: int) -> str:
@@ -91,6 +97,10 @@ class RecipeIn(BaseModel):
     salt_g: OptionalNumber = Field(default=None, ge=0, le=50)
     free_sugars_g: OptionalNumber = Field(default=None, ge=0, le=500)
     saturated_fat_g: OptionalNumber = Field(default=None, ge=0, le=500)
+    # For the meal planner. On update, a field that is left out keeps its stored value; null clears it.
+    meal_type: MealType | None = None
+    diet_type: RecipeDiet | None = None
+    cost_per_serving_pkr: Annotated[int | None, BeforeValidator(_finite_or_marker)] = Field(default=None, ge=1, le=10000)
     ingredients: list[IngredientIn] = Field(min_length=1, max_length=50)
 
     @field_validator('name')
@@ -124,6 +134,9 @@ class RecipeOut(BaseModel):
     salt_g: float | None = None
     free_sugars_g: float | None = None
     saturated_fat_g: float | None = None
+    meal_type: str | None = None
+    diet_type: str | None = None
+    cost_per_serving_pkr: int | None = None
     created_at: datetime
     updated_at: datetime
     ingredients: list[IngredientOut]
@@ -131,14 +144,19 @@ class RecipeOut(BaseModel):
 
 _INSERT_RECIPE = f"""INSERT INTO recipes
         (id, name, servings, status, calories_kcal, protein_g, carbs_g, fat_g,
-         salt_g, free_sugars_g, saturated_fat_g, created_at, updated_at)
-    VALUES (%s, %s, %s, 'draft', %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+         salt_g, free_sugars_g, saturated_fat_g, meal_type, diet_type, cost_per_serving_pkr,
+         created_at, updated_at)
+    VALUES (%s, %s, %s, 'draft', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
     RETURNING {RECIPE_COLUMNS}"""
 
 # Editing always sets status to draft, so an approved recipe goes back to draft when it is changed.
 _UPDATE_RECIPE = f"""UPDATE recipes SET name=%s, servings=%s, status='draft',
         calories_kcal=%s, protein_g=%s, carbs_g=%s, fat_g=%s,
-        salt_g=%s, free_sugars_g=%s, saturated_fat_g=%s, updated_at=NOW()
+        salt_g=%s, free_sugars_g=%s, saturated_fat_g=%s,
+        meal_type=CASE WHEN %s THEN %s::text ELSE meal_type END,
+        diet_type=CASE WHEN %s THEN %s::text ELSE diet_type END,
+        cost_per_serving_pkr=CASE WHEN %s THEN %s::integer ELSE cost_per_serving_pkr END,
+        updated_at=NOW()
     WHERE id=%s
     RETURNING {RECIPE_COLUMNS}"""
 
@@ -148,6 +166,13 @@ _INSERT_INGREDIENT = """INSERT INTO recipe_ingredients (id, recipe_id, position,
 
 def _recipe_values(payload: RecipeIn) -> tuple:
     return (payload.name, payload.servings, *(getattr(payload, field) for field in NUTRIENTS))
+
+
+def _planning_update_values(payload: RecipeIn) -> tuple:
+    """For each planning field: was it sent, and its value. The recipe form does not send them yet,
+    so saving from the form must not wipe what an import filled in."""
+    return tuple(part for field in PLANNING_FIELDS
+                 for part in (field in payload.model_fields_set, getattr(payload, field)))
 
 
 def _write_ingredients(cur, recipe_id: UUID, items: list[IngredientIn]) -> list[dict]:
@@ -181,7 +206,8 @@ def create_recipe(payload: RecipeIn, user: dict = Depends(require_roles('admin')
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             try:
-                cur.execute(_INSERT_RECIPE, (recipe_id, *_recipe_values(payload)))
+                cur.execute(_INSERT_RECIPE, (recipe_id, *_recipe_values(payload),
+                                             *(getattr(payload, field) for field in PLANNING_FIELDS)))
             except UniqueViolation:
                 raise HTTPException(status.HTTP_409_CONFLICT, 'A recipe with that name already exists')
             row = cur.fetchone()
@@ -195,7 +221,7 @@ def replace_recipe(recipe_id: UUID, payload: RecipeIn, user: dict = Depends(requ
     with connect() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             try:
-                cur.execute(_UPDATE_RECIPE, (*_recipe_values(payload), recipe_id))
+                cur.execute(_UPDATE_RECIPE, (*_recipe_values(payload), *_planning_update_values(payload), recipe_id))
             except UniqueViolation:
                 raise HTTPException(status.HTTP_409_CONFLICT, 'A recipe with that name already exists')
             row = cur.fetchone()

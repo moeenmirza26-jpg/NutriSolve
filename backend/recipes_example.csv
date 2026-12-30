@@ -1,0 +1,5 @@
+recipe,servings,meal_type,diet_type,cost_per_serving_pkr,calories_kcal,protein_g,carbs_g,fat_g,salt_g,free_sugars_g,saturated_fat_g,ingredient,amount,unit,allergens
+Example Chana Chaat,2,snack,vegetarian,120,210,10,32,4,0.8,2,0.5,Boiled chickpeas,200,g,none
+Example Chana Chaat,,,,,,,,,,,,Yogurt,100,g,milk
+Example Chana Chaat,,,,,,,,,,,,Lemon juice,15,ml,none
+Example Boiled Egg,1,breakfast,vegetarian,40,78,6,1,5,,,,Egg,1,piece,eggs
