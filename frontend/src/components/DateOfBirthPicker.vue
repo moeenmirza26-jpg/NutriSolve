@@ -101,7 +101,7 @@ const dropdownClass =
       </button>
     </PopoverTrigger>
 
-    <PopoverContent align="start" class="w-auto bg-white p-3">
+    <PopoverContent align="start" :collision-padding="8" prioritize-position class="w-auto bg-white p-3">
       <Calendar
         v-model:placeholder="viewDate"
         :model-value="selected"
